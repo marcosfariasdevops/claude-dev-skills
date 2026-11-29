@@ -13,4 +13,4 @@ Versioned Claude Code skills and agents.
 ## Workflow
 
 Issue first, branch `<type>/<n>-<slug>` from `dev`, Conventional Commits, pull request into `dev`. `main` gets merges from `dev`.
-Tests: `python3 -m unittest discover -s skills -p 'test_*.py'`.
+Tests, per skill: `cd skills/<name> && python3 -m unittest discover -s tests -t tests`.
