@@ -7,7 +7,8 @@ Each finding carries the rule ID from references/conventions.md:
   NAME-04     value-returning `@Composable` that calls `remember` but is not named `remember...`
   API-02      public Unit composable (PascalCase) with no `Modifier` parameter (previews exempt)
   API-03      the `Modifier` parameter is not named `modifier`
-  API-04      the `modifier` parameter does not default to `Modifier`
+  API-04      the `modifier` parameter of a non-private composable does not
+              default to exactly `Modifier`
   API-05      more than one `Modifier` parameter
   API-07      a `Modifier.` chain ends in `.then(modifier)`: the received modifier must come first
   PREVIEW-02  `@Preview` function whose name does not end in `Preview`
@@ -182,7 +183,8 @@ def check_function(report, path, text, m):
             report.add(path, line, "API-03", f"`Modifier` parameter `{main}` must be named `modifier`")
         default = dict(mods)[main]
         inherits = re.search(r"\b(?:override|actual)\b", head)  # defaults live on the overridden declaration
-        if not inherits and (default is None or not re.match(r"Modifier\b", default)):
+        private = re.search(r"\bprivate\b", head)  # a required modifier makes each private call site place it
+        if not inherits and not private and (default is None or default.strip() != "Modifier"):
             report.add(path, line, "API-04", f"`{main}` must default to `Modifier`")
         if len(mods) > 1:
             report.add(path, line, "API-05", f"`{name}` takes {len(mods)} `Modifier` parameters: {', '.join(names)}")

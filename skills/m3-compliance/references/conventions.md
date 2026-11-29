@@ -97,7 +97,7 @@ Applies to public and reusable composables. A private one-off root may omit it.
 - Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "the default value of the `modifier` parameter MUST be `Modifier`"
 
-Write `modifier: Modifier = Modifier`.
+Write `modifier: Modifier = Modifier`, exactly: other modifiers go in the chain inside, not in the default. Applies to `public` and `internal` composables; a `private` one may take a required `modifier`, which makes each call site place it (the guideline addresses component APIs).
 
 ### API-05: Accept only one `Modifier` parameter per composable.
 

@@ -51,8 +51,10 @@ class ConventionsTest(unittest.TestCase):
     def test_api_04_modifier_must_default_to_modifier(self):
         self.assertIn("API-04", self.ui("@Composable fun Card(modifier: Modifier) { }"))
         self.assertIn("API-04", self.ui("@Composable fun Card(modifier: Modifier? = null) { }"))
-        ok = self.ui("@Composable fun Card(modifier: Modifier = Modifier.fillMaxWidth()) { }")
-        self.assertNotIn("API-04", ok)
+        self.assertIn("API-04", self.ui("@Composable fun Card(modifier: Modifier = Modifier.fillMaxWidth()) { }"))
+        self.assertNotIn("API-04", self.ui("@Composable fun Card(modifier: Modifier = Modifier) { }"))
+        self.assertNotIn("API-04", self.ui("@Composable private fun Row(modifier: Modifier) { }"))
+        self.assertIn("API-04", self.ui("@Composable internal fun Row(modifier: Modifier) { }"))
         inherited = self.ui("class A { @Composable override fun Surface(modifier: Modifier) { } }")
         self.assertNotIn("API-04", inherited)
 
