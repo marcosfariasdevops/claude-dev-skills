@@ -11,6 +11,7 @@ call fall back to the library default, which is not checked.
     contrast.py --pair FG BG [MIN]  check two hex colours (#RRGGBB)
 """
 
+import os
 import re
 import sys
 
@@ -18,34 +19,23 @@ import kt
 
 TEXT, NON_TEXT = 4.5, 3.0
 
-# Foreground role, background role, minimum ratio. Text on its container
-# needs 4.5:1 (WCAG 1.4.3); outline as a component boundary needs 3:1
-# (WCAG 1.4.11).
-PAIRS = [
-    ("onPrimary", "primary", TEXT),
-    ("onPrimaryContainer", "primaryContainer", TEXT),
-    ("onSecondary", "secondary", TEXT),
-    ("onSecondaryContainer", "secondaryContainer", TEXT),
-    ("onTertiary", "tertiary", TEXT),
-    ("onTertiaryContainer", "tertiaryContainer", TEXT),
-    ("onError", "error", TEXT),
-    ("onErrorContainer", "errorContainer", TEXT),
-    ("onBackground", "background", TEXT),
-    ("onSurface", "surface", TEXT),
-    ("onSurfaceVariant", "surfaceVariant", TEXT),
-    ("onSurface", "surfaceContainerLowest", TEXT),
-    ("onSurface", "surfaceContainerLow", TEXT),
-    ("onSurface", "surfaceContainer", TEXT),
-    ("onSurface", "surfaceContainerHigh", TEXT),
-    ("onSurface", "surfaceContainerHighest", TEXT),
-    ("onSurfaceVariant", "surface", TEXT),
-    ("onSurfaceVariant", "surfaceContainer", TEXT),
-    ("inverseOnSurface", "inverseSurface", TEXT),
-    ("primary", "surface", NON_TEXT),
-    ("inversePrimary", "inverseSurface", NON_TEXT),
-    ("outline", "surface", NON_TEXT),
-    ("outline", "background", NON_TEXT),
-]
+# The role pairs live in references/foundations.md, `## Color role pairs`.
+# Text on its container (`on…`) needs 4.5:1 (WCAG 1.4.3); a role used as a
+# component or boundary colour on a surface needs 3:1 (WCAG 1.4.11).
+FOUNDATIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "foundations.md")
+
+
+def load_pairs(path=FOUNDATIONS):
+    text = kt.read(path)
+    section = text.split("## Color role pairs", 1)[1]
+    pairs = []
+    for fg, bg in re.findall(r"^- (\w+) on (\w+)\s*$", section, re.M):
+        text_role = fg.startswith("on") or fg.startswith("inverseOn")
+        pairs.append((fg, bg, TEXT if text_role else NON_TEXT))
+    return pairs
+
+
+PAIRS = load_pairs()
 
 SCHEME = re.compile(r"\b(lightColorScheme|darkColorScheme|expressiveLightColorScheme|ColorScheme|dynamic\w*ColorScheme)\s*\(")
 COLOR = re.compile(r"\bColor\s*\(\s*0x([0-9A-Fa-f]{6,8})(?:[uUlL]*)\s*\)")

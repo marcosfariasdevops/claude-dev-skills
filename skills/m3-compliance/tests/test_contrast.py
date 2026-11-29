@@ -38,6 +38,12 @@ class ContrastTest(unittest.TestCase):
         })
         self.assertEqual(run(contrast, [root])[0], 0)
 
+    def test_pairs_come_from_the_catalogue(self):
+        pairs = {(f, b): m for f, b, m in contrast.PAIRS}
+        self.assertEqual(pairs[("onPrimary", "primary")], 4.5)
+        self.assertEqual(pairs[("outline", "surface")], 3.0)
+        self.assertIn(("onPrimaryFixed", "primaryFixed"), pairs)
+
     def test_pair_mode(self):
         self.assertEqual(run(contrast, ["--pair", "#FFFFFF", "6750A4"])[0], 0)
         self.assertEqual(run(contrast, ["--pair", "777777", "FFFFFF"])[0], 1)
