@@ -31,6 +31,7 @@ All paths below are relative to this skill's directory.
    | anything interactive or with text or icons | `references/accessibility.md` |
    | `desktopMain`/`jvmMain`, windows, tray, mouse, keyboard, context menus, scrollbars | `references/desktop.md` |
    | any composable: names, parameters, state, previews, packages, resources | `references/conventions.md` |
+   | a component sized or rebuilt by hand (`Modifier.size`/`height` on a FAB, button, bar, row) | `references/sizes.md` |
 
    Done when every row that applies has been read.
 

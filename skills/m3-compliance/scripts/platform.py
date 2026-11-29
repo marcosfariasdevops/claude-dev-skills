@@ -12,6 +12,7 @@
              `TooltipArea` or a project composable that calls one; covers DESK-06, FAB-06 and MENU-08
   TIP-02     `enableUserInput = false` on a tooltip
   FAB-02     a FAB positioned by hand with `Modifier.align`/`offset`
+  SIZE-01/02 a FAB or icon button given `Modifier.size` off its token sizes
   DESK-13    experimental `onPointerEvent` in `commonMain`
   Project-level, when a desktop target exists (`desktopMain`/`jvmMain` or
   `Window(`):
@@ -33,8 +34,16 @@ import kt
 WIDTH = re.compile(r"\.\s*(?:width|requiredWidth|widthIn\s*\(\s*min\s*=)\s*\(?\s*(\d+(?:\.\d+)?)\s*\.\s*dp")
 TOOLTIPS = ["TooltipBox", "TooltipArea"]
 ICON_ONLY = ["IconButton", "FilledIconButton", "FilledTonalIconButton", "OutlinedIconButton", "IconToggleButton",
+             "FilledIconToggleButton", "FilledTonalIconToggleButton", "OutlinedIconToggleButton", "MediumFloatingActionButton",
              "FloatingActionButton", "SmallFloatingActionButton", "LargeFloatingActionButton"]
 DESKTOP_SETS = {"desktopMain", "jvmMain"}
+SIZED = re.compile(r"\.\s*(?:size|requiredSize)\s*\(\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)")
+# Container sizes from the androidx Material 3 tokens (references/sizes.md).
+TOKEN_SIZES = [
+    ("SIZE-01", ("FloatingActionButton", "SmallFloatingActionButton", "LargeFloatingActionButton", "MediumFloatingActionButton"), {40, 56, 80, 96}),
+    ("SIZE-02", ("IconButton", "FilledIconButton", "FilledTonalIconButton", "OutlinedIconButton", "IconToggleButton",
+                 "FilledIconToggleButton", "FilledTonalIconToggleButton", "OutlinedIconToggleButton"), {32, 40, 56, 96, 136}),
+]
 
 
 def widths(args):
@@ -94,6 +103,11 @@ def scan(paths):
                 report.add(path, line(s), "TIP-01", f"{name} without a tooltip; wrap it in TooltipBox with a PlainTooltip")
             if "FloatingActionButton" in name and re.search(r"\.\s*(?:align|offset)\s*\(", args.split("\n")[0]):
                 report.add(path, line(s), "FAB-02", "FAB positioned by hand; pass it to Scaffold(floatingActionButton = ...)")
+        for rule, names, allowed in TOKEN_SIZES:
+            for name, s, e, args in kt.call_spans(text, list(names)):
+                for v in SIZED.findall(args.split("\n")[0]):
+                    if float(v) not in allowed:
+                        report.add(path, line(s), rule, f"{name} sized {float(v):g}dp; token sizes are {', '.join(f'{x}dp' for x in sorted(allowed))}")
         for m in re.finditer(r"\benableUserInput\s*=\s*false", text):
             report.add(path, line(m.start()), "TIP-02", "tooltip input disabled; keep enableUserInput = true")
         if kt.source_set(path) == "commonMain":

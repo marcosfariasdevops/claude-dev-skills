@@ -29,6 +29,19 @@ class PlatformTest(unittest.TestCase):
                         ("TIP-02", 1), ("TIP-01", 2), ("FAB-02", 1), ("SNACK-04", 1), ("DESK-13", 1)]:
             self.assertEqual(out.count(rule), n, rule + "\n" + out)
 
+    def test_component_sizes_follow_tokens(self):
+        out = self.out({"src/commonMain/kotlin/A.kt": """
+            @Composable fun A() {
+                Tip("a") { FilledIconButton(f, Modifier.size(48.dp)) { } }
+                Tip("b") { IconButton(f, Modifier.size(40.dp)) { } }
+                FloatingActionButton(f, Modifier.size(64.dp)) { Text("x") }
+                LargeFloatingActionButton(f, Modifier.size(96.dp)) { Text("y") }
+            }
+            @Composable fun Tip(label: String, content: @Composable () -> Unit) { TooltipBox(p, { }, s) { content() } }
+        """})
+        self.assertEqual(out.count("SIZE-02"), 1, out)
+        self.assertEqual(out.count("SIZE-01"), 1, out)
+
     def test_tooltip_wrapper_counts(self):
         self.assertEqual(self.out({"src/commonMain/kotlin/A.kt": """
             @Composable fun Tip(label: String, content: @Composable () -> Unit) {
