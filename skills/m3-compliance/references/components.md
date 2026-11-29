@@ -19,7 +19,7 @@ Put `DropdownMenu` in the same `Box` as its trigger, with `expanded` and `onDism
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/ExposedDropdownMenuBox.composable.md.txt, "display the currently selected item in a text field to which the menu is anchored"
 
 Pass `Modifier.menuAnchor(...)` to the text field. A read-only field is a select; an editable field may implement autocomplete.
@@ -35,7 +35,7 @@ Pass `Modifier.menuAnchor(...)` to the text field. A read-only field is a select
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/DropdownMenu.composable.md.txt, "the `)` is placed inside a scrollable `)`, so using a `)` as the root layout inside `)` is unsupported."
 
 The menu scrolls by itself when items exceed the available height ("`DropdownMenu` is scrollable by default", developer.android.com/develop/ui/compose/components/menu).
@@ -44,7 +44,7 @@ The menu scrolls by itself when items exceed the available height ("`DropdownMen
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/menu, "Segmented menus group related actions into distinct visual sections separated by gaps or dividers."
 
 Use `DropdownMenuPopup`, `DropdownMenuGroup`, `CheckableDropdownMenuItem` for the Expressive variant.
@@ -53,7 +53,7 @@ Use `DropdownMenuPopup`, `DropdownMenuGroup`, `CheckableDropdownMenuItem` for th
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Menu.kt, "DropdownMenuItemDefaultMinWidth get() = 112.dp" and "DropdownMenuItemDefaultMaxWidth get() = 280.dp"
 
 Source constants: `MenuListItemContainerHeight = 48.dp`, `DropdownMenuVerticalPadding = 8.dp`, `MenuHorizontalMargin = 8.dp`.
@@ -71,7 +71,7 @@ Menu icon-to-text padding and dialog/button paddings branch on `shouldUsePrecisi
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/develop/ui/compose/components/menu, "Icon button should have a tooltip associated with it for a11y."
 
 ## Dialogs
@@ -89,14 +89,14 @@ Prefer a snackbar (SNACK-) for non-blocking feedback.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/dialog, "If you only need to display a two-button dialog as in this example, you should use `AlertDialog` and its more convenient API."
 
 ### DIALOG-03: Put actions in `confirmButton` and `dismissButton` as `TextButton`s; the dialog has one confirm and at most one dismiss slot.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/AlertDialog.composable.md.txt, "The dialog will position its buttons, typically `TextButton`s, based on the available space."
 
 I did not find an explicit M3 maximum button count on a page I could read; the API exposes exactly two slots.
@@ -119,7 +119,7 @@ I did not find an explicit M3 maximum button count on a page I could read; the A
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AlertDialog.kt, "DialogMinWidth get() = 280.dp" and "DialogMaxWidth get() = 560.dp"
 
 KDoc: "By default, the displayed dialog has the minimum height and width that the Material Design spec defines."
@@ -135,7 +135,7 @@ KDoc: "By default, the displayed dialog has the minimum height and width that th
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/dialog, "Unlike the example of `AlertDialog` in the preceding section, you need to manually specify the size and shape of `Dialog`."
 
 Use `MaterialTheme.shapes.extraLarge` and `surfaceContainerHigh`, actions end-aligned 8.dp apart (same page).
@@ -162,7 +162,7 @@ On desktop and wide windows prefer `DropdownMenu`, a dialog or a side sheet (SHE
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/bottom-sheets, "Make sure to remove the `ModalBottomSheet` from composition upon hiding the bottom sheet."
 
 ### SHEET-04: Use a side sheet (not a bottom sheet) for secondary content on wide windows; standard side sheets sit beside the main region, modal ones over a scrim.
@@ -178,7 +178,7 @@ Compose Material3 has no stock side-sheet composable in the pages I read; build 
 
 - Scope: `all`; window: `medium`, `expanded`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/components/BottomSheet.md, "**Max width**  | `android:maxWidth` ... | `640dp`"
 
 KDoc `sheetMaxWidth`: "Pass in `Dp.Unspecified` for a sheet that spans the entire screen width."
@@ -198,7 +198,7 @@ Consequence: at most one FAB per screen. KDoc: "The FAB represents the most impo
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/develop/ui/compose/components/snackbar, "floatingActionButton = { ExtendedFloatingActionButton("
 
 FAB is "typically found anchored to the bottom right of the screen" (https://developer.android.com/develop/ui/compose/components/fab).
@@ -214,14 +214,14 @@ FAB is "typically found anchored to the bottom right of the screen" (https://dev
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/ExtendedFloatingActionButton.composable.md.txt, "In a collapsed state, the FAB will show only the `icon`."
 
 ### FAB-05: Prefer the medium FAB in compact and medium windows; use small and large sizes deliberately.
 
 - Scope: `all`; window: `compact`, `medium`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/fab, "The medium FAB is recommended for most situations, and works best in compact and medium windows."
 
 `MediumFloatingActionButton`; other sizes: `SmallFloatingActionButton`, `LargeFloatingActionButton`.
@@ -230,7 +230,7 @@ FAB is "typically found anchored to the bottom right of the screen" (https://dev
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/develop/ui/compose/components/fab, `Icon(painter = rememberVectorPainter(AppIcons.Add), "Floating action button.")`
 
 FAB KDoc samples wrap the FAB in `TooltipBox`.
@@ -241,7 +241,7 @@ FAB KDoc samples wrap the FAB in `TooltipBox`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/MediumTopAppBar.composable.md.txt, "In its default expanded state, the title is displayed in a second row under the navigation and actions."
 
 Medium and large bars collapse to the small height on scroll; pair them with `TopAppBarDefaults.exitUntilCollapsedScrollBehavior()`.
@@ -301,7 +301,7 @@ Medium and large bars collapse to the small height on scroll; pair them with `To
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/TextButton.composable.md.txt, "Text buttons are typically used for less-pronounced actions, including those located in dialogs and cards."
 
 ### BUTTON-05: Use `FilledTonalButton` for a medium-emphasis action such as "Next"; use `ElevatedButton` only when it must stand off a patterned container.
@@ -315,7 +315,7 @@ Medium and large bars collapse to the small height on scroll; pair them with `To
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/IconButton.composable.md.txt, "They're used when a compact button is required, such as in a toolbar or image list."
 
 ### BUTTON-07: Do not put a high-emphasis button above the FAB in visual weight on the same screen.
@@ -331,7 +331,7 @@ Medium and large bars collapse to the small height on scroll; pair them with `To
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/AssistChip.composable.md.txt, "Assist chips represent smart or automated actions that can span multiple apps"
 
 ### CHIP-02: Use `FilterChip` (with selected state) instead of toggle buttons or checkboxes when filtering content with tags or words.
@@ -354,7 +354,7 @@ Give a selected filter chip a leading checkmark icon: "A selection state `leadin
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/components/Chip.md, "**Min height** ... `32dp`" and "**Min touch target** ... `48dp`"
 
 ### CHIP-05: Do not use chips for primary actions or navigation; they are compact elements for input, attributes or actions.
@@ -370,7 +370,7 @@ Give a selected filter chip a leading checkmark icon: "A selection state `leadin
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/TooltipBox.composable.md.txt, "Tooltips provide a descriptive message for an anchor."
 
 Use `rememberTooltipState()` and `TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above)`.
@@ -379,7 +379,7 @@ Use `rememberTooltipState()` and `TooltipDefaults.rememberTooltipPositionProvide
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/TooltipBox.composable.md.txt, "will handle long press and, mouse hover, and keyboard focus to trigger the tooltip"
 
 Touch: long-press; desktop: hover and focus. Do not add a separate hover handler.
@@ -395,7 +395,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Tooltip.kt, "plainTooltipMaxWidth: Dp = 200.dp" and "richTooltipMaxWidth: Dp = 320.dp"
 
 ## Lists
@@ -404,7 +404,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/ListItem.composable.md.txt, "One-line list items have a singular line of headline content. Two-line list items additionally have either supporting or overline content."
 
 ### LIST-02: Keep list items short, ordered logically and consistent in icon, text and action placement.
@@ -418,7 +418,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/ListItem.composable.md.txt, "This overload of `ListItem` does not handle any interaction events. See other overloads for handling general click actions, single-selection, or multi-selection interactions."
 
 ## Snackbars
@@ -427,7 +427,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/Snackbar.composable.md.txt, "They shouldn't interrupt the user experience, and they don't require user input to disappear."
 
 ### SNACK-02: Show one snackbar at a time and queue the rest.
@@ -443,7 +443,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/components/Snackbar.md, "Snackbars can also offer the ability to perform an action, such as undoing an action that was just taken, or retrying an action that had failed."
 
 `showSnackbar(actionLabel = ...)` takes a single `actionLabel`; handle `SnackbarResult.ActionPerformed`.
@@ -452,7 +452,7 @@ Touch: long-press; desktop: hover and focus. Do not add a separate hover handler
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/Snackbar.composable.md.txt, "Snackbars with an action should not timeout or self-dismiss until the user performs another action."
 
 KDoc: with `Indefinite` "it's recommended to display an additional close affordance action" (`withDismissAction = true`). Desktop keyboard focus movement is not an action.
@@ -461,7 +461,7 @@ KDoc: with `Indefinite` "it's recommended to display an additional close afforda
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Snackbar.kt, "ContainerMaxWidth get() = 600.dp"
 
 KDoc: "Snackbars provide brief messages about app processes at the bottom of the screen."
@@ -470,14 +470,14 @@ KDoc: "Snackbars provide brief messages about app processes at the bottom of the
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/SearchBar.composable.md.txt, "If this expansion behavior is undesirable, for example on large tablet screens, `DockedSearchBar` can be used instead."
 
 ### SEARCH-02: Pair a collapsed `SearchBar` with an expanded search view that shows suggestions or results.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/SearchBar.composable.md.txt, "It should be used in conjunction with an `ExpandedFullScreenSearchBar` or `ExpandedDockedSearchBar` to display search results when expanded."
 
 ### SEARCH-03: Keep the search bar persistent and prominent at the top of the screen; the search view is a full-screen modal opened from it or a search icon.
@@ -493,14 +493,14 @@ KDoc: "Snackbars provide brief messages about app processes at the bottom of the
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/PrimaryTabRow.composable.md.txt, "Primary tabs are placed at the top of the content pane under a top app bar. They display the main content destinations."
 
 ### TAB-02: Use `SecondaryTabRow` inside a content area to separate related content one level down, not for top-level destinations.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/SecondaryTabRow.composable.md.txt, "Secondary tabs are used within a content area to further separate related content and establish hierarchy."
 
 ### TAB-03: Use fixed tabs (`PrimaryTabRow`/`SecondaryTabRow`) for a small related set; use scrollable tab rows only when tabs do not fit.
@@ -514,7 +514,7 @@ KDoc: "Snackbars provide brief messages about app processes at the bottom of the
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/components/Tabs.md, "**Height** ... `48dp` (inline text) or `72dp` (non-inline text and icon)"
 
 Compose source: `LargeTabHeight get() = 72.dp`.

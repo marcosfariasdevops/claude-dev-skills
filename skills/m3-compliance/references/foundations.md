@@ -8,7 +8,7 @@ Sources: m3.material.io pages (color roles, how-the-system-works, type-scale-tok
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (tokens.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "You can access Material theme colors in your app via `MaterialTheme.colorScheme`"
 
 Literals belong only in the theme file that builds the `ColorScheme`.
@@ -17,21 +17,21 @@ Literals belong only in the theme file that builds the `ColorScheme`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (contrast.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Use on-primary on top of primary, and on-primary-container on top of primary-container, and the same for other accent and neutral colors to provide accessible contrast to the user."
 
 ### COLOR-03: Pair `onPrimaryContainer` content with a `primaryContainer` container; the same on-X/X rule holds for secondary, tertiary and error.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (contrast.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Use on-primary on top of primary, and on-primary-container on top of primary-container"
 
 ### COLOR-04: Never mix roles across families, such as `primaryContainer` content on a `tertiaryContainer` background.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "The use of a tertiary container on top of primary gives the user a poor contrast button"
 
 The source marks `containerColor = tertiaryContainer` with `contentColor = primaryContainer` as the bad example.
@@ -40,14 +40,14 @@ The source marks `containerColor = tertiaryContainer` with `contentColor = prima
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "surface can be used with on-surface-variant and surface-variant can be used with on-surface to provide different levels of emphasis."
 
 ### COLOR-06: Use the `surfaceContainerLowest`..`surfaceContainerHighest`, `surfaceDim` and `surfaceBright` roles to separate containers, not hand-tinted surfaces.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Color.md, "Material3 components will use the following tonal surface color roles by default (instead of elevation overlays"
 
 Roles: `surfaceContainerLowest`, `surfaceContainerLow`, `surfaceContainer`, `surfaceContainerHigh`, `surfaceContainerHighest`, `surfaceDim`, `surfaceBright`.
@@ -65,7 +65,7 @@ The Color table lists `colorOutline` and `colorOutlineVariant` as separate roles
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Color.md, "Error Container           | colorErrorContainer"
 
 Table pairs `colorError` with `colorOnError`, `colorErrorContainer` with `colorOnErrorContainer`.
@@ -81,14 +81,14 @@ Table pairs `colorError` with `colorOnError`, `colorErrorContainer` with `colorO
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "To support light and dark themes, use `isSystemInDarkTheme()`."
 
 ### COLOR-11: Offer dynamic color on Android 12+ via `dynamicLightColorScheme`/`dynamicDarkColorScheme`, gated by an SDK check.
 
 - Scope: `android`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Dynamic color is available on Android 12 and above."
 
 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.S`.
@@ -97,21 +97,21 @@ Table pairs `colorError` with `colorOnError`, `colorErrorContainer` with `colorO
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "If not, you should fall back to using a custom light or dark `ColorScheme`."
 
 ### COLOR-13: Express disabled state as the on-color with alpha, not a new literal color.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "For disabled states in M3, it's still acceptable to use "on-x" (where x can be primary, secondary, surface etc.) colors with alpha values."
 
 ### COLOR-14: Customize component colors through the `*Defaults.colors(...)` builders using `MaterialTheme.colorScheme` roles.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Most components, like cards and buttons, provide a default object exposing color and elevation interfaces that can be modified to customize your component"
 
 e.g. `CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)`.
@@ -131,14 +131,14 @@ Custom schemes must keep the standard tone gaps; check the list under `## Color 
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (tokens.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "You can retrieve the typography provided to the M3 `MaterialTheme` composable by using `MaterialTheme.typography`"
 
 ### TYPE-02: Choose among the 15 roles display, headline, title, body, label, each in large, medium, small.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "The naming and grouping have been simplified to: display, headline, title, body, and label, with large, medium, and small sizes for each."
 
 ### TYPE-03: Default sizes (sp/line height): display 57/64, 45/52, 36/44; headline 32/40, 28/36, 24/32; title 22/28, 16/24, 14/20.
@@ -163,7 +163,7 @@ Source table: labelLarge `Roboto Medium 14/20`, labelSmall `Roboto Medium, 11/16
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "fontSize = 22.sp,"
 
 The source's `Typography` examples set `fontSize` and `lineHeight` in `.sp`.
@@ -172,7 +172,7 @@ The source's `Typography` examples set `fontSize` and `lineHeight` in `.sp`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "the M3 `Typography` class doesn't currently include a `defaultFontFamily` parameter. You'll need to use the `fontFamily` parameter in each of the individual `TextStyles` instead."
 
 ### TYPE-07: Vary emphasis by font weight on a role, or by `onSurface`/`onSurfaceVariant`, not by a new size.
@@ -195,7 +195,7 @@ The source's `Typography` examples set `fontSize` and `lineHeight` in `.sp`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (tokens.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Card(shape = MaterialTheme.shapes.medium) { /* card content */ }"
 
 Inline radii belong only in the theme `Shapes(...)` definition.
@@ -213,7 +213,7 @@ Source: ExtraSmall 4dp, Small 8dp, Medium 12dp, Large 16dp, ExtraLarge 28dp.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Shape.md, "`ShapeAppearance.Material3.Corner.ExtraExtraLarge`     | Shape with extra extra large corner size"
 
 Compose: `Shapes.largeIncreased`, `extraLargeIncreased`, `extraExtraLarge` (see https://developer.android.com/reference/kotlin/androidx/compose/material3/Shapes).
@@ -222,14 +222,14 @@ Compose: `Shapes.largeIncreased`, `extraLargeIncreased`, `extraExtraLarge` (see 
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Rectangle shape is with no border radius and circle shape shows full circled edges"
 
 ### SHAPE-05: Override a shape for all components by passing `shapes = Shapes(...)` to the theme.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "You can customize the shape scale for all components in the `MaterialTheme` or you can do it on a per component basis."
 
 ### SHAPE-06: Use the same shape role for the same component kind (cards medium, FAB large) on every screen.
@@ -248,7 +248,7 @@ Source: medium for `Card`, large for `FloatingActionButton`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Material 3 represents elevation mainly using tonal color overlays."
 
 ### ELEV-02: Do not draw a primary-tinted overlay or a hand-made dark-theme elevation tint; let `Surface` or the container roles supply it.
@@ -262,7 +262,7 @@ Source: medium for `Card`, large for `FloatingActionButton`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "includes support for both tonal and shadow elevation"
 
 `Surface` is the backing composable of most M3 components.
@@ -282,7 +282,7 @@ Source: medium for `Card`, large for `FloatingActionButton`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (tokens.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/MotionScheme, "A motion scheme provides all the `FiniteAnimationSpec`s for a `MaterialTheme`."
 
 Use `fastSpatialSpec()`, `defaultSpatialSpec()`, `slowSpatialSpec()` and the `*EffectsSpec()` equivalents.
@@ -291,7 +291,7 @@ Use `fastSpatialSpec()`, `defaultSpatialSpec()`, `slowSpatialSpec()` and the `*E
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/MotionScheme, "For color or alpha animations use the `effects` equivalent which ensures a "non-spatial" motion."
 
 ### MOTION-03: Match speed to size: fast for small components, default for partial-screen surfaces (sheet, drawer), slow for full-screen.
@@ -305,7 +305,7 @@ Use `fastSpatialSpec()`, `defaultSpatialSpec()`, `slowSpatialSpec()` and the `*E
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md, "`cubic-bezier: 0.2, 0, 0, 1`  | Easing used for utility focused animations that begin and end on screen."
 
 Compose: `CubicBezierEasing(0.2f, 0f, 0f, 1f)`.
@@ -323,7 +323,7 @@ Emphasized decelerate `0.05, 0.7, 0.1, 1`; emphasized accelerate `0.3, 0, 0.8, 0
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md, "**?attr/motionDurationShort1** | `50ms`"
 
 Source lists 16 duration tokens in 50 ms steps to 200, then 250-400, 450-600, 700-1000.
@@ -346,7 +346,7 @@ Source lists 16 duration tokens in 50 ms steps to 200, then 250-400, 450-600, 70
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md, "`damping: 0.9, stiffness: 1400`  | Spring for small components like switches and buttons."
 
 ## Expressive
@@ -355,35 +355,35 @@ Source lists 16 duration tokens in 50 ms steps to 200, then 250-400, 450-600, 70
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary, "| `MaterialExpressiveTheme` | Material Expressive Theming refers to the customization of your Material Design app to better reflect your product's brand. |"
 
 ### EXPR-02: Use `expressiveLightColorScheme()` for light and `darkColorScheme()` for dark under `MaterialExpressiveTheme`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary, "The default color scheme for `MaterialExpressiveTheme`. For dark mode, use `darkColorScheme`."
 
 ### EXPR-03: Use `MotionScheme.expressive()` for hero interactions and spring-based motion.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/MotionScheme, "The expressive scheme is Material's recommended motion scheme for prominent UI elements and hero interactions."
 
 ### EXPR-04: Take shapes for morphing from `MaterialShapes` and animate with `Morph`/`Morph.toPath`, not hand-built paths.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary, "Holds predefined Material Design shapes as `RoundedPolygon`s that can be used at various components as they are, or as part of a `Morph`."
 
 ### EXPR-05: Use the emphasized type styles (`bodyLargeEmphasized` and siblings) for selection, actions and headlines.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/Typography, "The emphasized versions of the baseline styles add dynamism and personality to the baseline styles."
 
 ### EXPR-06: Prefer the Expressive components where they fit: `ButtonGroup`, `ToggleButton`, `SplitButtonLayout`, `LoadingIndicator`, wavy progress indicators, `HorizontalFloatingToolbar`, `FlexibleBottomAppBar`, `WideNavigationRail`.
@@ -399,7 +399,7 @@ All are listed in the package summary of `androidx.compose.material3`.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/material3/Shapes, "A shape style with 4 same-sized corners whose size are bigger than `Shapes.large` and smaller than `Shapes.extraExtraLarge`."
 
 ## Color role pairs

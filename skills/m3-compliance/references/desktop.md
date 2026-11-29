@@ -9,7 +9,7 @@ Not found in a readable source and therefore not turned into rules: a desktop-sp
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-context-menus.html, "Use `ContextMenuArea` to define a container where the right mouse click will trigger the appearance of a context menu."
 
 `ContextMenuArea(items = { listOf(ContextMenuItem("Label") { ... }) }) { ... }`. Every action in the menu must also be reachable without a pointer (DESK-12, A11Y-23).
@@ -18,7 +18,7 @@ Not found in a readable source and therefore not turned into rules: a desktop-sp
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/text/user-interactions, "By default, composables aren't selectable, which means that users can't select and copy text from your app."
 
 Desktop users expect to select titles, paths, error messages and IDs. Use `DisableSelection` for the parts that must not be selected, such as buttons inside the container.
@@ -27,14 +27,14 @@ Desktop users expect to select titles, paths, error messages and IDs. Use `Disab
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-context-menus.html, "To enable a context menu for a `Text` component, make the text selectable by wrapping it in a `SelectionContainer`."
 
 ### DESK-04: Add custom items to a text menu with `ContextMenuDataProvider`; do not replace the default text menu without reason.
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-context-menus.html, "specify new items via `ContextMenuItem` and add them to the hierarchy of context menu items via `ContextMenuDataProvider`"
 
 `TextField` already has copy, cut, paste and select all.
@@ -43,7 +43,7 @@ Desktop users expect to select titles, paths, error messages and IDs. Use `Disab
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-context-menus.html, "are not applied to context menu colors automatically."
 
 Provide `DarkDefaultContextMenuRepresentation` or `LightDefaultContextMenuRepresentation`, or a custom one, matching `MaterialTheme`.
@@ -54,7 +54,7 @@ Provide `DarkDefaultContextMenuRepresentation` or `LightDefaultContextMenuRepres
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/develop/ui/compose/components/tooltip, "Use `PlainTooltip` to describe elements or actions of icon buttons."
 
 Use M3 `TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(...) } }, state = rememberTooltipState())`. The page says hovering with a cursor shows it; long-press does it on touch. The tooltip text should equal the button's `contentDescription` (A11Y-13).
@@ -63,7 +63,7 @@ Use M3 `TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositi
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-tooltips.html, "You can add a tooltip to any component using the `TooltipArea` composable."
 
 Parameters: `tooltip`, `tooltipPlacement`, `delayMillis` ("The default value is 500 ms."). The example needs `@OptIn(ExperimentalFoundationApi::class)`. Do not mix both APIs in one codebase without a reason.
@@ -99,7 +99,7 @@ Show row actions on focus as well as hover, or keep them visible.
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/ui/input/pointer/package-summary, "Modifier that lets a developer define a pointer icon to display when the cursor is hovered over the element."
 
 The package summary lists the modifier as common code (`Cmn`). Use Hand for links and custom clickable surfaces; Text for editable text.
@@ -108,7 +108,7 @@ The package summary lists the modifier as common code (`Cmn`). Use Hand for link
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-mouse-events.html, "The `combinedClickable` modifier supports only the primary button (left mouse button) and touch events."
 
 `Modifier.onClick` is desktop only and experimental: it "doesn't handle accessibility `click` events out of the box", has no indication or semantics and does not react to Enter. If you use it, add the keyboard and semantics path yourself (A11Y-16, A11Y-23).
@@ -117,7 +117,7 @@ The package summary lists the modifier as common code (`Cmn`). Use Hand for link
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-mouse-events.html, "The `onPointerEvent` modifier is Experimental. Opt-in is required (see details below), and you should use it only for evaluation purposes. For a Stable API, see `Modifier.pointerInput`."
 
 Flag `onPointerEvent` in `commonMain`, and without `@OptIn(ExperimentalComposeUiApi::class)`.
@@ -128,7 +128,7 @@ Flag `onPointerEvent` in `commonMain`, and without `@OptIn(ExperimentalComposeUi
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-scrollbars.html, "the scrollbar and scrollable components share a common state to synchronize with each other."
 
 `VerticalScrollbar(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(), adapter = rememberScrollbarAdapter(state))`, with the same `ScrollState` or `LazyListState` as the scroller. Leave end padding on the content so the bar does not cover it (the page's example uses `padding(end = 12.dp)`).
@@ -148,7 +148,7 @@ The page also says touchscreen and touchpad scrolling is currently handled as mo
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-keyboard.html, "With the `onKeyEvent` modifier, you can handle an individual keystroke, while `onPreviewKeyEvent` is preferable for defining shortcuts."
 
 Check `it.type == KeyEventType.KeyDown` (or `KeyUp`) so one keystroke does not fire twice, and check the modifier keys exactly (`isCtrlPressed`, `isShiftPressed`, ...) as the Android page advises.
@@ -157,7 +157,7 @@ Check `it.type == KeyEventType.KeyDown` (or `KeyUp`) so one keystroke does not f
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-keyboard.html, "Typically, `onPreviewKeyEvent` is preferred for intercepting events, as it allows implementing even screen-wide keyboard shortcuts."
 
 `onPreviewKeyEvent` and `onKeyEvent` exist on `Window`, `singleWindowApplication` and `DialogWindow`. The page closes a dialog on `Key.Escape`.
@@ -175,7 +175,7 @@ For a multiline `TextField`, Tab inserts a tab character (CMP-5822); add the `on
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-menu-bar.html, "Setting `ctrl = true` in `KeyShortcut` always maps to Ctrl, including on macOS."
 
 Choose per platform: `meta = true` on macOS, `ctrl = true` elsewhere.
@@ -186,7 +186,7 @@ Choose per platform: `meta = true` on macOS, `ctrl = true` elsewhere.
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-menu-bar.html, "You can create a menu bar for a specific window using the `MenuBar()` composable."
 
 `Menu("File", mnemonic = 'F') { Item("Copy", onClick = ..., shortcut = KeyShortcut(Key.C, ctrl = true)); Separator() }`. On macOS it lands in the system menu bar. Use `CheckboxItem` and `RadioButtonItem` for state.
@@ -202,7 +202,7 @@ Choose per platform: `meta = true` on macOS, `ctrl = true` elsewhere.
 
 - Scope: `desktop`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-top-level-windows-management.html, "The `WindowState` class holds window placement, current position, and size."
 
 Do not construct a new `WindowState` on every recomposition. Persist size and position if the app should reopen where it was.
@@ -211,7 +211,7 @@ Do not construct a new `WindowState` on every recomposition. Persist size and po
 
 - Scope: `desktop`; window: `compact`
 - Level: `should`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-top-level-windows-management.html, "the user will not be able to resize the window past these bounds."
 
 The page documents `minSize` and `maxSize` on the v2 `Window()` and `DialogWindow()` ("Where the underlying window manager supports it"). If the Compose version in use lacks them, set `window.minimumSize` on the AWT window instead (not covered by the page, verify).
@@ -220,7 +220,7 @@ The page documents `minSize` and `maxSize` on the v2 `Window()` and `DialogWindo
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-top-level-windows-management.html, "you can override the close action using the `onCloseRequest` callback."
 
 ### DESK-25: Use `DialogWindow` (modal) for confirmations and pickers that block the app; use in-window `AlertDialog` for light prompts.
@@ -234,7 +234,7 @@ The page documents `minSize` and `maxSize` on the v2 `Window()` and `DialogWindo
 
 - Scope: `desktop`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-tray.html, "Check the `isTraySupported` property before you show tray-related options in your application."
 
 Without support `Tray()` only writes to standard error. If the app runs only from the tray, "`exitApplication()` should be called from a menu item". Notifications go through the `TrayState` attached to a `Tray()`; on macOS they need a packaged app.
@@ -245,7 +245,7 @@ Without support `Tray()` only writes to standard error. If the app runs only fro
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-drag-drop.html, "Both `dragAndDropSource` and `dragAndDropTarget` modifiers are experimental, subject to change, and require an opt-in annotation."
 
 Desktop data: `DragAndDropTransferData(transferable = DragAndDropTransferable(StringSelection(text)))`; read a drop from `event.awtTransferable`. Keep the AWT types in `desktopMain`/`jvmMain` (DESK-29). Offer a non-drag alternative (menu or button) for the same action (A11Y-22).
@@ -265,7 +265,7 @@ The border or highlight must keep 3:1 contrast (A11Y-03).
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-multiplatform-and-jetpack-compose.html, "Some platform-specific APIs, such as window handling APIs for desktop or the UIKit compatibility APIs for iOS, are only available on their respective platforms."
 
 Flag `java.awt.*`, `javax.swing.*`, `androidx.compose.ui.window.Window/MenuBar/Tray` and `awtEventOrNull` imports in `commonMain`. The desktop source set is `desktopMain` or `jvmMain`, depending on the target name in Gradle (`jvm()` gives `jvmMain`); the hierarchy page says a name like `myDesktopMain` is a name you choose, not a fixed convention.
@@ -274,7 +274,7 @@ Flag `java.awt.*`, `javax.swing.*`, `androidx.compose.ui.window.Window/MenuBar/T
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-android-only-components.html, "Usually, there isn't a strong reason to commonize parts of an API like this, so it's best to keep it in `androidMain` only."
 
 Flag `LocalContext`, `LocalConfiguration`, `android.*`, `Modifier.pointerInteropFilter`, `LocalView`, `Modifier.magnifier`, material3-adaptive and window-size-class imports in `commonMain`, per the page's list.
@@ -283,7 +283,7 @@ Flag `LocalContext`, `LocalConfiguration`, `android.*`, `Modifier.pointerInterop
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/multiplatform-hierarchy.html, "use the Kotlin mechanism of expected and actual declarations"
 
 The page's wording is about shared native source sets; the same mechanism applies to platform differences in common UI code.

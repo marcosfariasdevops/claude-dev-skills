@@ -9,7 +9,7 @@ WCAG sizes are in CSS pixels; in Compose treat 1 CSS px as 1 dp.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `review`
+- Check: `script` (contrast.py)
 - Source: https://www.w3.org/TR/WCAG22/, "The visual presentation of text and images of text has a contrast ratio of at least 4.5:1."
 
 Applies to every `Text`, including disabled-looking secondary text that still carries information. Measure the rendered colors, including alpha.
@@ -27,7 +27,7 @@ In Compose, 18pt is 24sp and 14pt bold is about 18.7sp bold (1pt = 1.333 CSS px)
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `review`
+- Check: `script` (contrast.py)
 - Source: https://www.w3.org/TR/WCAG22/, "a contrast ratio of at least 3:1 against adjacent color(s)"
 
 Covers text-field outlines, checkbox and switch tracks, slider tracks, focus indicators, icons that carry meaning. Does not apply to decorative graphics or to disabled components.
@@ -36,7 +36,7 @@ Covers text-field outlines, checkbox and switch tracks, slider tracks, focus ind
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (contrast.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "Use on-primary on top of primary, and on-primary-container on top of primary-container"
 
 Flag `containerColor = X` with `contentColor = onY` where X and Y are different roles (the page's bad example is `tertiaryContainer` with `primaryContainer`). Prefer `contentColorFor(...)`.
@@ -45,7 +45,7 @@ Flag `containerColor = X` with `contentColor = onY` where X and Y are different 
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (tokens.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "All Material components and dynamic theming already use the above color roles from a set of tonal palettes, selected to meet accessibility requirements."
 
 Literal colors bypass the tonal palettes and dark theme. Allowed in the theme definition itself.
@@ -54,7 +54,7 @@ Literal colors bypass the tonal palettes and dark theme. Allowed in the theme de
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `review`
+- Check: `script` (contrast.py)
 - Source: https://developer.android.com/develop/ui/compose/designsystems/material3, "To support light and dark themes, use `isSystemInDarkTheme()`."
 
 A color that passes in one theme can fail in the other, especially custom emphasis colors and alpha overlays.
@@ -74,7 +74,7 @@ Errors, selected state, status dots and chart series need a second cue. For erro
 
 - Scope: `android`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "set the minimum size to 48dp"
 
 Flag `.clickable`, `.toggleable`, `.selectable` on a node with `.size(<48.dp)` and no `minimumInteractiveComponentSize()`.
@@ -83,7 +83,7 @@ Flag `.clickable`, `.toggleable`, `.selectable` on a node with `.size(<48.dp)` a
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "It reserves at least 48 dp of layout space in each dimension and centers the element in that space"
 
 Put it before any size modifier: "a size modifier before it limits the space that it can reserve."
@@ -92,7 +92,7 @@ Put it before any size modifier: "a size modifier before it limits the space tha
 
 - Scope: `android`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "Material components such as `Checkbox` use this modifier internally."
 
 Providing a smaller value shrinks every Material component below the guideline. Allowed on desktop (see A11Y-11).
@@ -101,7 +101,7 @@ Providing a smaller value shrinks every Material component below the guideline. 
 
 - Scope: `desktop`; window: `any`
 - Level: `must`
-- Check: `review`
+- Check: `script` (a11y.py)
 - Source: https://www.w3.org/TR/WCAG22/, "The size of the target for pointer inputs is at least 24 by 24 CSS pixels, except when:"
 
 Exceptions: spacing (a 24px circle around the undersized target does not touch another target), an equivalent control, inline text links, user-agent controls, essential presentation. Prefer 32dp or more so a dense layout stays usable.
@@ -119,7 +119,7 @@ Exceptions: spacing (a 24px circle around the undersized target does not touch a
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "The `contentDescription` parameter describes a graphic element. Use a localized string, as it is visible to the user."
 
 Use `stringResource(...)` (or `Res.string` in Compose Multiplatform), not a literal. Flag a missing argument; `contentDescription = null` is valid only with A11Y-14.
@@ -146,7 +146,7 @@ Use `clickable(onClickLabel = "Open this article")` so the screen reader says "D
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "make heavy use of Foundation modifiers, as these include built-in accessibility considerations"
 
 Flag `detectTapGestures` or `pointerInput` used as the only click handler with no `semantics { onClick(...) }`. Pass `role = Role.Button`, `Role.Checkbox`, `Role.Switch`, `Role.RadioButton`, `Role.Tab` where it applies.
@@ -164,7 +164,7 @@ Use `LiveRegionMode.Polite` for most alerts; `Assertive` only for time-sensitive
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/accessibility/semantics, "indicate that your component is a `heading` by defining its semantics property"
 
 Flag a `Text` styled `headlineX` or `titleX` that serves as a section title with no `heading()`.
@@ -182,7 +182,7 @@ Typical: avatar plus name plus subtitle in a list row. A parent cannot merge chi
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/accessibility/merging-clearing, "Because services receive no information when this API is set, it's better to use it sparingly."
 
 An empty `clearAndSetSemantics {}` on interactive content hides it from screen readers, from testing and from automation.
@@ -220,7 +220,7 @@ Desktop and tablets with a keyboard depend on this. Do not handle activation onl
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/touch-input/focus/focus-target, "Don't use the `focusable` modifier and the `clickable` modifier at the same time. It leads to incorrect behavior because it creates two independent focus targets."
 
 `clickable` is already a focus target. Use `focusable()` alone only for non-clickable targets.
@@ -267,7 +267,7 @@ Shift+Tab always moves focus backward. Single-line fields already let Tab advanc
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/accessibility/scalable-content, "Only affects text elements. The overall layout and non-text components stay the same size."
 
 The font scale applies to `sp` only (derived from the page: font scaling changes text). Flag `fontSize = <n>.dp`, `.toDp()` on text size, and `fontSize` in `px`. Prefer `MaterialTheme.typography` styles (sp-based).
@@ -276,7 +276,7 @@ The font scale applies to `sp` only (derived from the page: font scaling changes
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/accessibility/scalable-content, "Check that your app's layouts adapt correctly without breaking, overlapping, or hiding content."
 
 Flag `.height(<n>.dp)` or `.size(...)` on a parent of `Text`, and `maxLines = 1` without `overflow` on essential content. WCAG 1.4.4 requires text to resize "up to 200 percent" (https://www.w3.org/TR/WCAG22/).
@@ -285,7 +285,7 @@ Flag `.height(<n>.dp)` or `.size(...)` on a parent of `Text`, and `maxLines = 1`
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (a11y.py)
 - Source: https://developer.android.com/develop/ui/compose/accessibility/scalable-content, "Test your UI against both in-app scaling and system-wide font or display settings."
 
 Flag `Density(density, fontScale = 1f)` that ignores the user's value. Scaling the factor up is fine (as in the page's own examples).

@@ -10,7 +10,7 @@ In rule bodies, bare names (API, COMP, STATE, EFFECTS, PREV, KMP, EXPECT, RESSET
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST name any function that returns `Unit` and bears the `@Composable` annotation using `PascalCase`"
 
 ### NAME-02: Name a `Unit` composable after a noun, not a verb or verb phrase.
@@ -26,7 +26,7 @@ Write `ProfileCard`, not `DrawProfileCard`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST follow the standard Kotlin Coding Conventions for the naming of functions"
 
 Also stated at EFFECTS: "Composables with a return type should be named the way you'd name a normal Kotlin function, starting with a lowercase letter."
@@ -35,7 +35,7 @@ Also stated at EFFECTS: "Composables with a return type should be named the way 
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST prefix any `@Composable` factory function that internally `remember {}`s"
 
 Example from STATE: `rememberMyAppState(windowSizeClass)` returns a `@Stable` state holder.
@@ -44,7 +44,7 @@ Example from STATE: `rememberMyAppState(windowSizeClass)` returns a `@Stable` st
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/coding-conventions.html, "files with top-level declarations in platform-specific source sets should have a suffix associated with the name of the source set"
 
 `Platform.android.kt` in `androidMain`, `Platform.jvm.kt` in `jvmMain`, `Platform.ios.kt` in `iosMain`.
@@ -53,14 +53,14 @@ Example from STATE: `rememberMyAppState(windowSizeClass)` returns a `@Stable` st
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/coding-conventions.html, "As for the common source set, files with top-level declarations should not have a suffix."
 
 ### NAME-07: Do not name a `CompositionLocal` key with "CompositionLocal" or "Local" as a noun suffix.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST NOT name `CompositionLocal` keys using \"CompositionLocal\" or \"Local\" as a noun suffix."
 
 A `Local` prefix is allowed (`LocalContentColor`): "MAY use "Local" as a prefix for a CompositionLocal key name if no other, more descriptive name is suitable."
@@ -71,14 +71,14 @@ A `Local` prefix is allowed (`LocalContentColor`): "MAY use "Local" as a prefix 
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST NOT expose any single `@Composable` function that both emits tree nodes and returns a value."
 
 ### API-02: Give every composable that emits UI a `modifier` parameter.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-component-api-guidelines.md, "Every component that emits UI should have a modifier parameter."
 
 Applies to public and reusable composables. A private one-off root may omit it.
@@ -87,14 +87,14 @@ Applies to public and reusable composables. A private one-off root may omit it.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "MUST be named "`modifier`" and MUST appear as the first optional parameter"
 
 ### API-04: Default the `modifier` parameter to `Modifier`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "the default value of the `modifier` parameter MUST be `Modifier`"
 
 Write `modifier: Modifier = Modifier`.
@@ -103,7 +103,7 @@ Write `modifier: Modifier = Modifier`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "Element functions MUST NOT accept multiple `Modifier` parameters."
 
 ### API-06: Apply the received `modifier` to the root node the composable emits, exactly once.
@@ -117,7 +117,7 @@ Write `modifier: Modifier = Modifier`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "Element functions MUST NOT concatenate additional modifiers to the beginning of the received modifier parameter"
 
 Write `modifier.padding(8.dp)`, not `Modifier.padding(8.dp).then(modifier)`.
@@ -126,7 +126,7 @@ Write `modifier.padding(8.dp)`, not `Modifier.padding(8.dp).then(modifier)`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-component-api-guidelines.md, "The order of parameters in a component must be as follows:"
 
 The list that follows in COMP is required parameters, a single `modifier`, optional parameters, an optional trailing `@Composable` lambda.
@@ -135,7 +135,7 @@ The list that follows in COMP is required parameters, a single `modifier`, optio
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://github.com/androidx/androidx/blob/androidx-main/compose/docs/compose-api-guidelines.md, "SHOULD use the name "`content`" for a `@Composable` function parameter if they accept only one"
 
 COMP: "trailing `@Composable` lambda representing the main content of the component, usually named `content`." Also API: "SHOULD place their primary or most common `@Composable` function parameter in the last parameter position".
@@ -144,7 +144,7 @@ COMP: "trailing `@Composable` lambda representing the main content of the compon
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/tooling/previews, "You shouldn't pass the `ViewModel` instances down to other composable functions."
 
 Only the screen-level composable obtains the `ViewModel`; it passes plain values and lambdas down.
@@ -155,7 +155,7 @@ Only the screen-level composable obtains the `ViewModel`; it passes plain values
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/state, "The general pattern for state hoisting in Jetpack Compose is to replace the state variable with two parameters"
 
 The two parameters are `value: T` and `onValueChange: (T) -> Unit`. STATE also allows more specific events: "you are not limited to `onValueChange`."
@@ -189,7 +189,7 @@ Provide a default hoisted state object instead: "SHOULD provide default state im
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://developer.android.com/develop/ui/compose/state, "`remember` stores objects in the Composition, and forgets the object when the composable that called `remember` is removed from the Composition."
 
 A bare `mutableStateOf` in a composable body resets on every recomposition.
@@ -207,14 +207,14 @@ Use `rememberSaveable` for user input such as text fields.
 
 - Scope: `android`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://developer.android.com/develop/ui/compose/state, "Use this API as the recommended way to collect flows on Android apps."
 
 ### STATE-08: Collect a `Flow` in shared (`commonMain`) code with `collectAsState()`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/state, "Use `collectAsState` for platform-agnostic code instead of `collectAsStateWithLifecycle`, which is Android-only."
 
 `collectAsStateWithLifecycle` in `commonMain` breaks non-Android targets.
@@ -232,14 +232,14 @@ Do not start work, mutate non-Compose objects or navigate directly in the compos
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/side-effects, "To perform work over the life of a composable and have the ability to call suspend functions, use the `LaunchedEffect` composable."
 
 ### STATE-11: Launch coroutines from event handlers with a `rememberCoroutineScope()` scope.
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/side-effects, "In order to launch a coroutine outside of a composable, but scoped so that it will be automatically canceled once it leaves the composition, use `rememberCoroutineScope`."
 
 ### STATE-12: Pass every value an effect reads as a key, or wrap it in `rememberUpdatedState`.
@@ -271,7 +271,7 @@ API: "`@Stable` when applied to a type indicates a type that is **mutable**". Ex
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/multiplatform-discover-project.html, "If the code is shared among all targets, it should be declared in `commonMain`."
 
 KMP: "If the code is used for only one target, it should be defined in a platform-specific source set for that target (for example, `jvmMain` for the JVM)."
@@ -280,7 +280,7 @@ KMP: "If the code is used for only one target, it should be defined in a platfor
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://kotlinlang.org/docs/multiplatform/multiplatform-discover-project.html, "`commonMain` can't use code from `jvmMain`."
 
 No `android.*`, `java.*` or `platform.*` imports in `commonMain`.
@@ -289,14 +289,14 @@ No `android.*`, `java.*` or `platform.*` imports in `commonMain`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/multiplatform-expect-actual.html, "These declarations can be used in the common code, but shouldn't include any implementation."
 
 ### STRUCT-04: Provide an `actual` in the same package as its `expect`, in every platform source set.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/multiplatform-expect-actual.html, "Every actual declaration shares the same package as the corresponding expected declaration"
 
 EXPECT: "Every expected declaration in the common source set has a matching actual declaration in every platform-specific source set."
@@ -312,7 +312,7 @@ EXPECT: "Every expected declaration in the common source set has a matching actu
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://kotlinlang.org/docs/coding-conventions.html, "the recommended directory structure follows the package structure with the common root package omitted"
 
 `org.example.kotlin.network.socket` lives in `network/socket` under the source root.
@@ -321,7 +321,7 @@ EXPECT: "Every expected declaration in the common source set has a matching actu
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources-setup.html, "Create a new directory `composeResources` in the source set directory you want to add the resources to"
 
 Path: `commonMain/composeResources/`.
@@ -330,7 +330,7 @@ Path: `commonMain/composeResources/`.
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources-setup.html, "Images should be in the `drawable` directory."
 
 RESSETUP: "Fonts should be in the `font` directory." and "Strings should be in the `values` directory." and "Other files should be in the `files` directory".
@@ -339,7 +339,7 @@ RESSETUP: "Fonts should be in the `font` directory." and "Strings should be in t
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources-usage.html, "Store all string resources in XML files in `composeResources/values` directories. A static accessor is generated for each item in each file."
 
 Usage: `Text(stringResource(Res.string.app_name))`. Do not pass a literal to `Text(...)` or `contentDescription`.
@@ -348,7 +348,7 @@ Usage: `Text(stringResource(Res.string.app_name))`. Do not pass a literal to `Te
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://kotlinlang.org/docs/multiplatform/compose-multiplatform-resources-usage.html, "To access drawable resources as `Painter` images, use the `painterResource()` function"
 
 ## Previews
@@ -357,14 +357,14 @@ Usage: `Text(stringResource(Res.string.app_name))`. Do not pass a literal to `Te
 
 - Scope: `android`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/tooling/previews, "To enable a preview of this composable, create another composable, annotated with `@Composable` and `@Preview`."
 
 ### PREVIEW-02: Name a preview function after the composable it shows, with the suffix `Preview`.
 
 - Scope: `android`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (conventions.py)
 - Source: https://developer.android.com/develop/ui/compose/tooling/previews, "fun SimpleComposablePreview() {"
 
 PREV's own examples use `SimpleComposablePreview`, `UserProfilePreview`, `AuthorScreenPreview`.

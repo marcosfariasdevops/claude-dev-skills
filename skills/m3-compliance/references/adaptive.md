@@ -8,7 +8,7 @@ Sources used (all read): the developer.android.com pages for window size classes
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes, "Use window size classes to make high‑level application layout decisions"
 
 Flag comparisons of `maxWidth`, `LocalConfiguration.screenWidthDp` or `LocalWindowInfo` sizes against literals such as `600.dp`, `840.dp`, `1200.dp`. Use `windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)` (and `_EXPANDED_`, `_LARGE_`, `_EXTRA_LARGE_` bounds) or `isHeightAtLeastBreakpoint(...)`.
@@ -17,7 +17,7 @@ Flag comparisons of `maxWidth`, `LocalConfiguration.screenWidthDp` or `LocalWind
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes, "Compute the current WindowSizeClass using the currentWindowAdaptiveInfo() top‑level function"
 
 ### LAYOUT-03: Know the width breakpoints and use only the named bounds.
@@ -42,7 +42,7 @@ Reference: medium height is 480dp to under 900dp, expanded height is 900dp and u
 
 - Scope: `desktop`; window: `large`, `extra-large`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes, "To support large and extra-large breakpoints, add the supportLargeAndXLargeWidth parameter set to true"
 
 Without it the class tops out at expanded. Desktop windows are routinely wider than 1200dp.
@@ -51,7 +51,7 @@ Without it the class tops out at expanded. Desktop windows are routinely wider t
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes, "Window size classes are not intended for isTablet‑type logic."
 
 Decide from the window, not the platform: the window resizes at runtime on desktop and in multi-window.
@@ -85,7 +85,7 @@ Read it once near the root and pass it (or booleans derived from it) down: "pass
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts, "ListDetailPaneScaffold is a high-level composable that simplifies the implementation of list-detail layouts. It automatically handles pane logic based on window size classes"
 
 Needs `androidx.compose.material3.adaptive:adaptive`, `adaptive-layout` and `adaptive-navigation`.
@@ -94,7 +94,7 @@ Needs `androidx.compose.material3.adaptive:adaptive`, `adaptive-layout` and `ada
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/list-detail, "It wraps ListDetailPaneScaffold and adds built-in navigation and predictive back animations."
 
 Create the state with `rememberListDetailPaneScaffoldNavigator<T>()` (T `Parcelable` or otherwise saveable) and move with `navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, item)`. Wrap pane content in `AnimatedPane`.
@@ -139,7 +139,7 @@ Compact: "place the supporting content below the main content or inside a bottom
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts, "GridCells.Adaptive(minSize = 180.dp) creates a grid where each column is at least 180.dp wide."
 
 Use `LazyVerticalGrid` with `GridCells.Adaptive(minSize = ...)` instead of a fixed `GridCells.Fixed(n)` chosen per device. Full-width headers use `maxLineSpan`. The 180.dp is the docs' example, not a mandated value.
@@ -175,7 +175,7 @@ Opt in to predictive back with `android:enableOnBackInvokedCallback="true"` belo
 
 - Scope: `all`; window: `any`
 - Level: `should`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation, "NavigationSuiteScaffold simplifies switching between navigation UIs by displaying the appropriate navigation UI composable based on WindowSizeClass."
 
 Dependency: `androidx.compose.material3:material3-adaptive-navigation-suite`. Define the destinations once in `navigationSuiteItems`; they are "used across navigation bars, rails, and drawers".
@@ -200,7 +200,7 @@ Do not show a bottom `NavigationBar` on large screens: "Don't: Use a bottom navi
 
 - Scope: `all`; window: `compact`
 - Level: `must`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/components/navigation-bar, "Three to five destinations of equal importance"
 
 Count the `NavigationBarItem` or `item(...)` calls in a destinations list. More than five belongs in a drawer or a modal wide rail.
@@ -209,7 +209,7 @@ Count the `NavigationBarItem` or `item(...)` calls in a destinations list. More 
 
 - Scope: `all`; window: `medium`, `expanded`, `large`, `extra-large`
 - Level: `should`
-- Check: `script`
+- Check: `script` (adaptive.py)
 - Source: https://developer.android.com/develop/ui/compose/components/navigation-rail, "Three to seven main destinations"
 
 Beyond four with `WideNavigationRail`: "consider using a modal expanded navigation rail".
@@ -218,7 +218,7 @@ Beyond four with `WideNavigationRail`: "consider using a modal expanded navigati
 
 - Scope: `all`; window: `expanded`, `large`, `extra-large`
 - Level: `should`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation, "if your app shows a single large pane of content for a feed, the app could use a permanent navigation drawer for expanded windows"
 
 Override with `NavigationSuiteScaffold(layoutType = ...)`, falling back to `NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(adaptiveInfo)`. `WideNavigationRail` and `ModalWideNavigationRail` (collapsed and expanded states) are the Material 3 Expressive rail; its menu button "must announce the expanded or collapsed state of the rail for accessibility" (navigation-rail page).
@@ -256,7 +256,7 @@ Medium is "a moderate amount", large is "a lot". Prefer the flexible variants: "
 
 - Scope: `all`; window: `any`
 - Level: `must`
-- Check: `script`
+- Check: `review`
 - Source: https://developer.android.com/develop/ui/compose/components/app-bars, "App bars are generally passed to the Scaffold composable, which has specific parameters to receive them."
 
 Pair `Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)` on the `Scaffold` with `scrollBehavior = scrollBehavior`. Use `exitUntilCollapsedScrollBehavior` for medium and large bars, `pinnedScrollBehavior` for a fixed bar.
