@@ -82,7 +82,7 @@ Errors, selected state, status dots and chart series need a second cue. For erro
 - Source: https://m3.material.io/foundations/designing/structure, "For most platforms, consider making touch targets at least 48 x 48dp."
 - Source: https://developer.android.com/develop/ui/compose/accessibility/api-defaults, "set the minimum size to 48dp"
 
-Flag `.clickable`, `.toggleable`, `.selectable` on a node with `.size(<48.dp)` and no `minimumInteractiveComponentSize()`.
+Flag `.clickable`, `.toggleable`, `.selectable` on a node with `.size(<48.dp)` and no `minimumInteractiveComponentSize()`. `must` although M3 writes "consider": Compose applies the 48dp minimum to Material components by default and the Android accessibility guidance treats it as the minimum. `commonMain` UI counts as touch UI, since it runs on Android.
 
 ### A11Y-09: Keep a small visual element and still reserve 48dp with `Modifier.minimumInteractiveComponentSize()`.
 
@@ -111,7 +111,7 @@ Providing a smaller value shrinks every Material component below the guideline. 
 - Source: https://m3.material.io/foundations/designing/structure, "Consider making pointer targets minimums 44 x 44dp."
 - Source: https://www.w3.org/TR/WCAG22/, "The size of the target for pointer inputs is at least 24 by 24 CSS pixels, except when:" (Spacing, Equivalent, Inline, User Agent Control, Essential)
 
-M3 recommends 44dp pointer targets ("Consider making pointer targets minimums 44 x 44dp"), a higher figure than the WCAG 24dp floor this rule enforces; aim for 44dp where space allows. Exceptions: spacing (a 24px circle around the undersized target does not touch another target), an equivalent control, inline text links, user-agent controls, essential presentation. Prefer 32dp or more so a dense layout stays usable.
+The WCAG floor; M3's 44dp recommendation is A11Y-48. Exceptions: spacing (a 24px circle around the undersized target does not touch another target), an equivalent control, inline text links, user-agent controls, essential presentation. Prefer 32dp or more so a dense layout stays usable.
 
 ### A11Y-12: Do not place two clickable areas so close that their touch areas overlap.
 
@@ -449,3 +449,12 @@ Standalone components "don't need to meet Material's minimum contrast of 3:1 bet
 - Source: https://m3.material.io/foundations/designing/structure, "screen readers rely on the top-down structure of HTML on any platform (mobile or web)"
 
 In Compose this is composition order; adjust with traversal semantics (A11Y-26).
+
+### A11Y-48: Aim for 44dp by 44dp pointer targets on desktop where the layout allows; dense lists and toolbars may sit between 24dp and 44dp.
+
+- Scope: `desktop`; window: `any`
+- Level: `should`
+- Check: `review`
+- Source: https://m3.material.io/foundations/designing/structure, "Consider making pointer targets minimums 44 x 44dp."
+
+A11Y-11 holds the 24dp floor. Not scripted: desktop UI is dense on purpose, so a size check would fire on every compact row.
