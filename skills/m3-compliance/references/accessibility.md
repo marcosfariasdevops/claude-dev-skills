@@ -268,9 +268,9 @@ Shift+Tab always moves focus backward. Single-line fields already let Tab advanc
 - Scope: `all`; window: `any`
 - Level: `must`
 - Check: `script`
-- Source: https://developer.android.com/develop/ui/compose/accessibility/scalable-content, "Font scaling ... Only affects text elements."
+- Source: https://developer.android.com/develop/ui/compose/accessibility/scalable-content, "Only affects text elements. The overall layout and non-text components stay the same size."
 
-Flag `fontSize = <n>.dp`, `.toDp()` on text size, and `fontSize` in `px`. Prefer `MaterialTheme.typography` styles (sp-based).
+The font scale applies to `sp` only (derived from the page: font scaling changes text). Flag `fontSize = <n>.dp`, `.toDp()` on text size, and `fontSize` in `px`. Prefer `MaterialTheme.typography` styles (sp-based).
 
 ### A11Y-30: Do not fix the height of a container that holds text; use `heightIn(min = ...)`, wrap content, and allow wrapping.
 

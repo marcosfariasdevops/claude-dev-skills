@@ -86,7 +86,7 @@ def resolve(expr, vals):
 
 def scan(paths):
     report = kt.Report()
-    sources = {p: kt.strip(open(p, encoding="utf-8", errors="replace").read()) for p in kt.kotlin_files(paths)}
+    sources = {p: kt.strip(kt.read(p)) for p in kt.kotlin_files(paths)}
     vals = {}
     for text in sources.values():
         for m in VAL.finditer(text):

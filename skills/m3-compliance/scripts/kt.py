@@ -21,6 +21,11 @@ def kotlin_files(paths):
                     yield os.path.join(d, f)
 
 
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
 def is_test(path):
     p = path.replace(os.sep, "/")
     return bool(re.search(r"/(test|androidTest|commonTest|jvmTest|desktopTest|androidUnitTest|androidInstrumentedTest|iosTest)/", p))
@@ -117,3 +122,35 @@ class Report:
 
 def main_paths(argv):
     return argv or ["."]
+
+
+MOD_START = re.compile(r"\b(?:Modifier|modifier)\b")
+LINK = re.compile(r"\s*\.\s*(\w+)\s*")
+
+
+def modifier_chains(text):
+    """Yield (start, [(name, args_text, offset), ...]) for every chain that
+    starts at `Modifier` or `modifier`, e.g. `Modifier.size(8.dp).clickable {}`."""
+    for m in MOD_START.finditer(text):
+        if m.start() > 0 and text[m.start() - 1] == ".":
+            continue
+        links, i = [], m.end()
+        while True:
+            lm = LINK.match(text, i)
+            if not lm:
+                break
+            j = lm.end()
+            args = ""
+            if j < len(text) and text[j] in "({":
+                args, j = call_args(text, j)
+                # trailing lambda after (...)
+                k = j
+                while k < len(text) and text[k] in " \t":
+                    k += 1
+                if k < len(text) and text[k] == "{":
+                    more, j = call_args(text, k)
+                    args += more
+            links.append((lm.group(1), args, lm.start()))
+            i = j
+        if links:
+            yield m.start(), links

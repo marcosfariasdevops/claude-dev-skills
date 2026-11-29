@@ -45,7 +45,7 @@ def scan(paths):
         rel = path.replace(os.sep, "/")
         if kt.is_test(path) or THEME_FILE.search(rel):
             continue
-        text = kt.strip(open(path, encoding="utf-8", errors="replace").read())
+        text = kt.strip(kt.read(path))
         if "@Composable" not in text and "Modifier" not in text:
             continue
         for name, pattern, message in CHECKS:
