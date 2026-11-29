@@ -15,7 +15,7 @@ def kotlin_files(paths):
                 yield root
             continue
         for d, dirs, files in os.walk(root):
-            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
+            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith("."))
             for f in sorted(files):
                 if f.endswith(".kt"):
                     yield os.path.join(d, f)

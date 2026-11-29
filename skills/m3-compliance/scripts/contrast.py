@@ -47,7 +47,6 @@ PAIRS = [
     ("outline", "background", NON_TEXT),
 ]
 
-RULE = "A11Y-CONTRAST"
 SCHEME = re.compile(r"\b(lightColorScheme|darkColorScheme|expressiveLightColorScheme|ColorScheme|dynamic\w*ColorScheme)\s*\(")
 COLOR = re.compile(r"\bColor\s*\(\s*0x([0-9A-Fa-f]{6,8})(?:[uUlL]*)\s*\)")
 HEXSTR = re.compile(r"^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
@@ -114,7 +113,7 @@ def scan(paths):
                 r = ratio(f, b)
                 note = " (alpha ignored)" if fa < 255 or ba < 255 else ""
                 if r < minimum:
-                    report.add(path, line, RULE, f"{m.group(1)}: {fg} on {bg} is {r:.2f}:1, needs {minimum}:1{note}")
+                    report.add(path, line, "A11Y-01" if minimum == TEXT else "A11Y-03", f"{m.group(1)}: {fg} on {bg} is {r:.2f}:1, needs {minimum}:1{note}")
     return report
 
 
