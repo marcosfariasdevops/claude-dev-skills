@@ -1,3 +1,16 @@
 # claude-toolkit
 
-Versioned Claude Code skills and agents
+Versioned Claude Code skills and agents.
+
+- `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/` and `tests/` beside it.
+- `agents/<name>.md`: a subagent.
+- `sh install.sh` links every skill into `~/.claude/skills/` and every agent into `~/.claude/agents/` (`CLAUDE_HOME` moves the target). Edit here; the links pick it up.
+
+## Skills
+
+- `m3-compliance`: checks Compose Multiplatform UI code against Material 3 (adaptive and Expressive), accessibility, desktop and Compose project conventions.
+
+## Workflow
+
+Issue first, branch `<type>/<n>-<slug>` from `dev`, Conventional Commits, pull request into `dev`. `main` gets merges from `dev`.
+Tests, per skill: `cd skills/<name> && python3 -m unittest discover -s tests -t tests`.
