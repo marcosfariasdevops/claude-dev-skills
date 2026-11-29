@@ -154,3 +154,22 @@ def modifier_chains(text):
             i = j
         if links:
             yield m.start(), links
+
+
+def call_spans(text, names, members=False):
+    """Yield (name, start, end, args) for calls to any of `names`, the span
+    covering `(...)` and a trailing lambda (or a bare lambda call)."""
+    pattern = re.compile(r"\b(" + "|".join(names) + r")\s*(?=[({])")
+    for m in pattern.finditer(text):
+        if (not members and m.start() > 0 and text[m.start() - 1] == ".") or re.search(r"\bfun\s+(?:[\w.<>]+\.)?$", text[max(0, m.start() - 80):m.start()]):
+            continue  # a member access or the function's own declaration
+        i = m.end()
+        args, j = call_args(text, i)
+        if text[i] == "(":
+            k = j
+            while k < len(text) and text[k] in " \t":
+                k += 1
+            if k < len(text) and text[k] == "{":
+                more, j = call_args(text, k)
+                args += "\n" + more
+        yield m.group(1), m.start(), j, args
