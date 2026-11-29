@@ -19,7 +19,8 @@
   DESK-14    no `VerticalScrollbar` anywhere
   DESK-22    a `Window(` without `state =`
   DESK-23    no minimum window size set anywhere
-  DESK-26    a `Tray(` without an `isTraySupported` check in the project
+  DESK-26    a `Tray(` without an `isTraySupported` (or AWT `SystemTray.isSupported`)
+             check in the project
 
     platform.py [paths...]
 """
@@ -103,10 +104,11 @@ def scan(paths):
                 if "onCloseRequest" in args and not re.search(r"\bstate\s*=", args.split("\n")[0]):
                     report.add(path, line(s), "DESK-22", "Window without state = rememberWindowState(...)")
             for name, s, e, args in kt.call_spans(text, ["Tray"]):
-                if "isTraySupported" not in every:
+                if not re.search(r"\b(?:isTraySupported|SystemTray\.isSupported)\b", every):
                     report.add(path, line(s), "DESK-26", "Tray without an isTraySupported check")
     if desktop:
-        anchor = next((p for p in files if kt.source_set(p) in DESKTOP_SETS), files[0] if files else None)
+        anchor = next((p for p in files if re.search(r"\bWindow\s*\(", sources[p])), None) \
+            or next((p for p in files if kt.source_set(p) in DESKTOP_SETS), None)
         if anchor:
             if not re.search(r"\b(?:ContextMenuArea|ContextMenuDataProvider|contextMenu\w*)\b", every):
                 report.add(anchor, 1, "DESK-01", "desktop target has no context menus (ContextMenuArea)")
