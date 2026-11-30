@@ -111,12 +111,14 @@ class Report:
         self.findings = []
 
     def add(self, path, line, rule, message):
+        """`path` "" is a finding about the project as a whole (no file, no line)."""
         self.findings.append((path, line, rule, message))
 
     def emit(self, out=None):
         out = out or sys.stdout
         for path, line, rule, message in sorted(self.findings):
-            print(f"{path}:{line}: {rule} {message}", file=out)
+            where = f"{path}:{line}" if path else "(project)"
+            print(f"{where}: {rule} {message}", file=out)
         return 1 if self.findings else 0
 
 

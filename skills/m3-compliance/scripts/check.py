@@ -9,8 +9,12 @@ each with its level and title from references/.
   --changed  keep findings in files changed against BASE (default: the
              merge base with origin/dev, else origin/main, else HEAD), plus
              staged and unstaged changes. The scan still reads the whole
-             tree, so project-level rules stay correct.
+             tree, so project-level rules stay correct; their findings
+             (`(project)`) belong to an audit and are left out.
   --must     keep `must` rules only
+
+Paths in the output are relative to the first path (the project root). A
+finding about the project as a whole prints `(project)` in place of a file.
 
 Exit code 1 when any finding is left, 0 when clean, 2 on bad usage.
 """
@@ -19,6 +23,8 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script directory
 
 import a11y
 import adaptive
@@ -96,14 +102,15 @@ def main(argv):
     findings = []
     for check in CHECKS:
         findings += check.scan(paths).findings
-    keep = changed_files(paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]) or ".", base) if changed else None
+    root = paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]) or "."
+    keep = changed_files(root, base) if changed else None
     by_rule = {}
     for path, line, rule, msg in sorted(set(findings)):
         if only and not any(rule.startswith(p) for p in only):
             continue
         if must and rules.get(rule, {}).get("level") != "must":
             continue
-        if keep is not None and os.path.realpath(path) not in keep:
+        if keep is not None and (not path or os.path.realpath(path) not in keep):
             continue
         by_rule.setdefault(rule, []).append((path, line, msg))
     order = sorted(by_rule, key=lambda r: (rules.get(r, {}).get("level") != "must", r))
@@ -114,7 +121,8 @@ def main(argv):
         total += len(items)
         print(f"{rule} [{info['level']}] {info['title']}  ({len(items)}, references/{info['file']})")
         for path, line, msg in items:
-            print(f"  {os.path.relpath(path)}:{line}: {msg}")
+            where = f"{os.path.relpath(path, root)}:{line}" if path else "(project)"
+            print(f"  {where}: {msg}")
     print(f"{total} finding(s) in {len(order)} rule(s)" if total else "no findings")
     return 1 if total else 0
 

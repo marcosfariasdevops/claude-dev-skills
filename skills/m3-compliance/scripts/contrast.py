@@ -15,6 +15,8 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script directory
+
 import kt
 
 TEXT, NON_TEXT = 4.5, 3.0

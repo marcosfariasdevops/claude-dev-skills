@@ -22,6 +22,8 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script directory
+
 import kt
 
 THEME_FILE = re.compile(r"(^|/)(theme|designsystem|tokens)(/|$)|(^|/)(Color|Colors|Type|Typography|Shape|Shapes|Theme|Motion|Tokens)\.kt$", re.I)

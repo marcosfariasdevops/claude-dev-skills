@@ -56,7 +56,7 @@ class CheckTest(unittest.TestCase):
         root = project({UI: BAD})
         out = run(check, [root])[1]
         self.assertIn(f"\n  {UI}:1: ", out)
-        self.assertNotIn("..", out)
+        self.assertNotIn("../", out)
 
     def test_project_level_findings_have_no_file_and_line(self):
         root = project({"src/commonMain/kotlin/ui/A.kt": "@Composable fun A(modifier: Modifier = Modifier) { LazyColumn { } }\n",

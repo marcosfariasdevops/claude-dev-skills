@@ -75,6 +75,7 @@ class PlatformTest(unittest.TestCase):
                 if (isTraySupported) Tray(icon, menu = { })
                 Window(onCloseRequest = ::exitApplication, state = rememberWindowState()) {
                     window.minimumSize = Dimension(360, 480)
+                    MenuBar { Menu("File") { } }
                     ContextMenuArea(items = { listOf() }) { }
                     VerticalScrollbar(adapter)
                 }
