@@ -5,10 +5,13 @@ Each finding carries the rule ID from references/conventions.md:
   NAME-01     `@Composable` function returning Unit named in lowerCamelCase
   NAME-03     `@Composable` function returning a value named in PascalCase
   NAME-04     value-returning `@Composable` that calls `remember` but is not named `remember...`
+              (a state reader is skipped: one that reads a composition local, collects
+              a flow, reads `.value` or a platform state such as `isSystemInDarkTheme`)
   API-02      public Unit composable (PascalCase) with no `Modifier` parameter (previews exempt)
   API-03      the `Modifier` parameter is not named `modifier`
   API-04      the `modifier` parameter of a non-private composable does not
-              default to exactly `Modifier`
+              default to exactly `Modifier` (a declaration without a body, such
+              as an interface or abstract member, cannot have defaults: skipped)
   API-05      more than one `Modifier` parameter
   API-07      a `Modifier.` chain ends in `.then(modifier)`: the received modifier must come first
   PREVIEW-02  `@Preview` function whose name does not end in `Preview`
@@ -46,6 +49,8 @@ COMPOSABLE = re.compile(r"@(?:[\w.]*\.)?Composable\b")
 PREVIEW = re.compile(r"@(?:[\w.]*\.)?Preview\w*")
 MODIFIER_TYPE = re.compile(r"(?:androidx\.compose\.ui\.)?Modifier\??")
 REMEMBER_CALL = re.compile(r"\bremember(?:Saveable)?\s*(?:<[^<>]*>)?\s*[({]")
+STATE_READ = re.compile(r"\bLocal\w+\s*\.\s*current\b|\bcollectAs\w*State\w*\s*[(<]|\.\s*value\b|\bderivedStateOf\b"
+                        r"|\b(?:isSystemInDarkTheme|stringResource|pluralStringResource|currentWindowAdaptiveInfo)\s*\(")
 STATE_OF = re.compile(r"\bmutableState(?:Of|ListOf|MapOf)\s*(?:<[^()]*?>)?\s*\(")
 UNIT = {"Unit", "Unit?", "Nothing"}
 CHAIN_SEG = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^<>]*>)?")
@@ -170,7 +175,8 @@ def check_function(report, path, text, m):
         report.add(path, line, "NAME-01", f"`{name}` returns Unit; name it in PascalCase")
     if unit is False and pascal:
         report.add(path, line, "NAME-03", f"`{name}` returns a value; name it in camelCase")
-    if unit is False and not name.startswith("remember") and REMEMBER_CALL.search(body):
+    if unit is False and not name.startswith("remember") and REMEMBER_CALL.search(body) \
+            and not STATE_READ.search(body):
         report.add(path, line, "NAME-04", f"`{name}` returns a value and calls `remember`; prefix it with `remember`")
 
     mods = [(n, d) for n, t, d in params if MODIFIER_TYPE.fullmatch(t)]
@@ -186,7 +192,7 @@ def check_function(report, path, text, m):
         default = dict(mods)[main]
         inherits = re.search(r"\b(?:override|actual)\b", head)  # defaults live on the overridden declaration
         private = re.search(r"\bprivate\b", head)  # a required modifier makes each private call site place it
-        if not inherits and not private and (default is None or default.strip() != "Modifier"):
+        if tail and not inherits and not private and (default is None or default.strip() != "Modifier"):
             report.add(path, line, "API-04", f"`{main}` must default to `Modifier`")
         if len(mods) > 1:
             report.add(path, line, "API-05", f"`{name}` takes {len(mods)} `Modifier` parameters: {', '.join(names)}")
