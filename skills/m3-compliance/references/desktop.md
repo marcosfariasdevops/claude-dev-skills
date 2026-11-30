@@ -133,6 +133,8 @@ Flag `onPointerEvent` in `commonMain`, and without `@OptIn(ExperimentalComposeUi
 
 `VerticalScrollbar(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(), adapter = rememberScrollbarAdapter(state))`, with the same `ScrollState` or `LazyListState` as the scroller. Leave end padding on the content so the bar does not cover it (the page's example uses `padding(end = 12.dp)`).
 
+The check counts only a screen's or pane's primary vertical scroll (`LazyColumn`, `LazyVerticalGrid`, `LazyVerticalStaggeredGrid`, `verticalScroll`). It skips horizontal scrolls, scrolls inside a dialog, bottom sheet or menu (a project wrapper or a helper only they call counts too), and a scroll with a `why:` comment on its line or in the comment block above it, for a bar that would be wrong, such as a panel over video.
+
 ### DESK-15: Support the mouse wheel, touchpad and Shift+wheel for horizontal scrolling; do not rely on drag-to-scroll.
 
 - Scope: `desktop`; window: `any`

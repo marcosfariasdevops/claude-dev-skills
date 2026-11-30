@@ -19,9 +19,12 @@
   DESK-13    experimental `onPointerEvent` in `commonMain`
   DESK-11    a custom tap surface (`pointerInput` with `detectTapGestures`) with
              no `pointerHoverIcon`, `clickable` or `onClick` in its chain (desktop targets)
-  DESK-14    in a desktop project that has scrollbars, a file with a `LazyColumn`/
-             grid/`verticalScroll` list and no scrollbar call (a project composable
-             that calls `VerticalScrollbar` counts)
+  DESK-14    in a desktop project that has scrollbars, a file with a primary
+             vertical scroll (`LazyColumn`, `LazyVerticalGrid`,
+             `LazyVerticalStaggeredGrid`, `verticalScroll`) and no scrollbar call (a
+             project composable that calls `VerticalScrollbar` counts). Skipped:
+             horizontal scrolls, scrolls inside a dialog, bottom sheet or menu, and a
+             scroll with a `why:` comment on its line or in the comment block above it
   DESK-22    a `Window(` without `state =`
   DESK-26    a `Tray(` without an `isTraySupported` (or AWT `SystemTray.isSupported`)
              check in the project
@@ -57,8 +60,10 @@ DESKTOP_API = re.compile(r"\b(?:Window|DialogWindow|Tray|MenuBar|ContextMenuArea
                          r"|pointerHoverIcon|rememberWindowState|rememberDialogState)\s*[({]|\bapplication\s*\{")
 CONTEXT_MENU = re.compile(r"\b(?:ContextMenuArea|ContextMenuDataProvider|contextMenu\w*|onSecondaryClick)\b|\bPointerButton\.Secondary\b")
 SCROLLBARS = ["VerticalScrollbar", "HorizontalScrollbar"]
-SCROLLING = re.compile(r"\b(?:LazyColumn|LazyRow|LazyVerticalGrid|LazyHorizontalGrid|LazyVerticalStaggeredGrid|LazyHorizontalStaggeredGrid)\s*[({]"
-                       r"|\.\s*(?:vertical|horizontal)Scroll\s*\(")
+SCROLLING = re.compile(r"\b(?:LazyColumn|LazyVerticalGrid|LazyVerticalStaggeredGrid)\s*[({]|\.\s*verticalScroll\s*\(")
+OVERLAYS = ["AlertDialog", "BasicAlertDialog", "Dialog", "DialogWindow", "ModalBottomSheet", "DropdownMenu", "ExposedDropdownMenu"]
+WHY = re.compile(r"(?://|/\*).*\bwhy:")
+COMMENT_LINE = re.compile(r"\s*(?://|/\*|\*)")
 TAP_SURFACE = re.compile(r"\b(?:detectTapGestures|onTap|onDoubleTap|onLongPress|onPress)\b")
 CLICKS = {"clickable", "combinedClickable", "toggleable", "selectable", "triStateToggleable", "onClick", "pointerHoverIcon"}
 SIZED = re.compile(r"\.\s*(?:size|requiredSize)\s*\(\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)")
@@ -74,23 +79,64 @@ def widths(args):
     return [float(x) for x in WIDTH.findall(args)]
 
 
+TOP_LEVEL = re.compile(r"\n(?=(?:@|(?:internal|private|public|fun|val|var|class|object|data|sealed|enum)\b))")
+CALL = re.compile(r"(?<![\w.])(\w+)\s*[({]")
+LOCAL_CONTENT = re.compile(r"\bval\s+([a-z]\w*)\s*:\s*@Composable[^=\n]*=\s*\{")
 FUN = re.compile(r"\bfun\s+(?:[\w.<>]+\.)?([A-Z]\w*)\s*\(")
+
+
+def bodies(text):
+    """(name, body_start, body_end) of each composable-style `fun Name(...)` whose body
+    is a block right after the signature (`: Unit` at most) or an expression, and of each
+    local `val name: @Composable ... = { ... }` content lambda."""
+    for m in LOCAL_CONTENT.finditer(text):
+        _, e = kt.call_args(text, m.end() - 1)
+        yield m.group(1), m.end() - 1, e
+    for m in FUN.finditer(text):
+        _, j = kt.call_args(text, m.end() - 1)
+        k = text.find("{", j)
+        eq = re.match(r"\s*=", text[j:])
+        if eq:  # an expression body runs to the next top-level declaration
+            end = TOP_LEVEL.search(text, j + eq.end())
+            yield m.group(1), j + eq.end(), end.start() if end else len(text)
+        elif k >= 0 and re.fullmatch(r"\s*(?::\s*Unit\s*)?", text[j:k]):
+            _, e = kt.call_args(text, k)
+            yield m.group(1), k, e
 
 
 def wrappers(text, inner):
     """Composables whose own body calls one of `inner`, so a call to them
     counts the same (a project's `Tip(label) { IconButton(...) }`)."""
-    found = []
-    for m in FUN.finditer(text):
-        _, j = kt.call_args(text, m.end() - 1)
-        k = text.find("{", j)
-        # only a block body right after the signature (`: Unit` at most)
-        if k < 0 or not re.fullmatch(r"\s*(?::\s*Unit\s*)?", text[j:k]):
-            continue
-        body, _ = kt.call_args(text, k)
-        if re.search(r"\b(?:" + "|".join(inner) + r")\s*[({]", body):
-            found.append(m.group(1))
-    return found
+    pattern = re.compile(r"\b(?:" + "|".join(inner) + r")\s*[({]")
+    return [name for name, s, e in bodies(text) if pattern.search(text[s:e])]
+
+
+def overlay_only(sources, overlay_names):
+    """{path: [(start, end)]}: bodies of the project's composables that are called, and
+    only from inside an overlay or from another such body (a dialog's `Body()` helper)."""
+    spans = {p: [(s, e) for _, s, e, _ in kt.call_spans(t, overlay_names)] for p, t in sources.items()}
+    funs = {}
+    for p, t in sources.items():
+        for name, s, e in bodies(t):
+            funs.setdefault(name if name[0].isupper() else (p, name), []).append((p, s, e))
+    sites = {}
+    for p, t in sources.items():
+        for m in CALL.finditer(t):
+            key = m.group(1) if m.group(1)[0].isupper() else (p, m.group(1))  # a local lambda is its file's own
+            if key in funs and not re.search(r"\bfun\s+(?:[\w.<>]+\.)?$", t[max(0, m.start() - 80):m.start()]):
+                sites.setdefault(key, []).append((p, m.start()))
+    inside = lambda p, off: any(s <= off < e for s, e in spans[p])  # noqa: E731
+    only = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, calls in sites.items():
+            if name not in only and all(inside(p, o) for p, o in calls):
+                only.add(name)
+                for p, s, e in funs[name]:
+                    spans[p].append((s, e))
+                changed = True
+    return spans
 
 
 def beside_label(text, start, end):
@@ -122,14 +168,36 @@ def beside_label(text, start, end):
     return bool(re.search(r"\bText\s*[({]", "".join(top)))
 
 
+def primary_scrolls(text, raw, overlays):
+    """Offsets of the vertical scrolls in `text` (comments stripped) that a desktop
+    screen or pane should give a scrollbar: not inside an overlay, no `why:` comment
+    on the line or in the comment block above it (read from `raw`, the same offsets).
+    `overlays` are the spans of the dialog, sheet and menu calls and of the helpers only they call."""
+    lines = raw.split("\n")
+    found = []
+    for m in SCROLLING.finditer(text):
+        if any(s <= m.start() < e for s, e in overlays):
+            continue
+        n = kt.line_of(text, m.start()) - 1
+        block = [lines[n]]
+        while n > 0 and COMMENT_LINE.match(lines[n - 1]):
+            n -= 1
+            block.append(lines[n])
+        if not any(WHY.search(ln) for ln in block):
+            found.append(m.start())
+    return found
+
+
 def scan(paths):
     report = kt.Report()
     files = [p for p in kt.kotlin_files(paths) if not kt.is_test(p)]
-    sources = {p: kt.strip(kt.read(p)) for p in files}
+    raws = {p: kt.read(p) for p in files}
+    sources = {p: kt.strip(raws[p]) for p in files}
     every = "\n".join(sources.values())
     tooltips = TOOLTIPS + wrappers(every, TOOLTIPS)
     desktop = any(kt.source_set(p) in DESKTOP_SETS or DESKTOP_FILE.search(p) for p in files) or DESKTOP_API.search(every)
     scrollbars = SCROLLBARS + wrappers(every, SCROLLBARS)
+    overlay_spans = overlay_only(sources, OVERLAYS + wrappers(every, OVERLAYS))
     has_scrollbars = re.search(r"\b(?:" + "|".join(scrollbars) + r")\s*[({]", every)
     for path, text in sources.items():
         line = lambda off: kt.line_of(text, off)  # noqa: E731
@@ -173,9 +241,9 @@ def scan(paths):
                 names = {n for n, _, _ in links}
                 if not names & CLICKS and any(n == "pointerInput" and TAP_SURFACE.search(a) for n, a, _ in links):
                     report.add(path, line(start), "DESK-11", "custom tap surface without a pointer icon; add Modifier.pointerHoverIcon(PointerIcon.Hand)")
-            first = SCROLLING.search(text)
-            if first and has_scrollbars and not re.search(r"\b(?:" + "|".join(scrollbars) + r")\s*[({]", text):
-                report.add(path, line(first.start()), "DESK-14", "scrolling list without a scrollbar; add VerticalScrollbar or a project wrapper that does")
+            primary = primary_scrolls(text, raws[path], overlay_spans[path]) if has_scrollbars else []
+            if primary and not re.search(r"\b(?:" + "|".join(scrollbars) + r")\s*[({]", text):
+                report.add(path, line(primary[0]), "DESK-14", "scrolling list without a scrollbar; add VerticalScrollbar or a project wrapper that does")
         if kt.source_set(path) in DESKTOP_SETS or kt.source_set(path) is None:
             for name, s, e, args in kt.call_spans(text, ["Window"]):
                 if "onCloseRequest" in args and not re.search(r"\bstate\s*=", args.split("\n")[0]):
