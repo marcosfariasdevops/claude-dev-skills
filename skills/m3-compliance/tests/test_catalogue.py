@@ -44,6 +44,22 @@ class CatalogueTest(unittest.TestCase):
                 for name in m.group(1).split(", "):
                     self.assertTrue(os.path.exists(os.path.join(ROOT, "scripts", name)), f"{block[:12]} names {name}")
 
+    def test_skill_md_lists_the_scripted_rules_per_file(self):
+        with open(os.path.join(ROOT, "SKILL.md"), encoding="utf-8") as fh:
+            skill = fh.read()
+        for row in check.coverage():
+            self.assertIn(row, skill, "run `python3 scripts/check.py --coverage` and paste the table into SKILL.md")
+
+    def test_coverage_flag_prints_the_table(self):
+        code, out = helpers.run(check, ["--coverage"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), check.coverage())
+
+    def test_a_rule_a_script_emits_is_marked_script(self):
+        rules = check.catalogue()
+        for rid in ("DESK-01", "DESK-11", "DESK-14", "DESK-20", "COLOR-01", "TIP-01"):
+            self.assertEqual(rules[rid]["check"], "script", rid)
+
 
 if __name__ == "__main__":
     unittest.main()

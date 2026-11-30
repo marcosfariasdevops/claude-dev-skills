@@ -72,6 +72,8 @@ class ConventionsTest(unittest.TestCase):
             "@Composable fun systemTheme(): SystemTheme { val ctx = LocalContext.current; return remember(ctx) { SystemTheme(ctx) } }",
             "@Composable fun dark(): Boolean { val d = isSystemInDarkTheme(); return remember(d) { !d } }",
             "@Composable fun count(): Int = remember { flow }.collectAsState(0).value",
+            "@Composable fun reduced(): Boolean { var r by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { r = read() }; return r }",
+            "@Composable fun changes(s: String): Int { var n by remember(s) { mutableIntStateOf(0) }; return n }",
             "@Composable fun label(n: Int): String { val s = remember(n) { n * 2 }; return stringResource(R.x, s) }",
         ):
             self.assertNotIn("NAME-04", self.ui(body), body)

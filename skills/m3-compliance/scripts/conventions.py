@@ -6,7 +6,8 @@ Each finding carries the rule ID from references/conventions.md:
   NAME-03     `@Composable` function returning a value named in PascalCase
   NAME-04     value-returning `@Composable` that calls `remember` but is not named `remember...`
               (a state reader is skipped: one that reads a composition local, collects
-              a flow, reads `.value` or a platform state such as `isSystemInDarkTheme`)
+              a flow, reads `.value`, delegates to remembered state, runs an effect, or reads
+              a platform state such as `isSystemInDarkTheme`)
   API-02      public Unit composable (PascalCase) with no `Modifier` parameter (previews exempt)
   API-03      the `Modifier` parameter is not named `modifier`
   API-04      the `modifier` parameter of a non-private composable does not
@@ -49,7 +50,8 @@ COMPOSABLE = re.compile(r"@(?:[\w.]*\.)?Composable\b")
 PREVIEW = re.compile(r"@(?:[\w.]*\.)?Preview\w*")
 MODIFIER_TYPE = re.compile(r"(?:androidx\.compose\.ui\.)?Modifier\??")
 REMEMBER_CALL = re.compile(r"\bremember(?:Saveable)?\s*(?:<[^<>]*>)?\s*[({]")
-STATE_READ = re.compile(r"\bLocal\w+\s*\.\s*current\b|\bcollectAs\w*State\w*\s*[(<]|\.\s*value\b|\bderivedStateOf\b"
+STATE_READ = re.compile(r"\bLocal\w+\s*\.\s*current\b|\bcollectAs\w*State\w*\s*[(<]|\.\s*value\b|\bderivedStateOf\b|\bby\s+remember\w*\b"
+                        r"|\b(?:LaunchedEffect|DisposableEffect|SideEffect|produceState)\s*[({]"
                         r"|\b(?:isSystemInDarkTheme|stringResource|pluralStringResource|currentWindowAdaptiveInfo)\s*\(")
 STATE_OF = re.compile(r"\bmutableState(?:Of|ListOf|MapOf)\s*(?:<[^()]*?>)?\s*\(")
 UNIT = {"Unit", "Unit?", "Nothing"}

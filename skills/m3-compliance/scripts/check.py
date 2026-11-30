@@ -3,6 +3,7 @@
 each with its level and title from references/.
 
     check.py [paths...] [--only PREFIX,...] [--changed [BASE]] [--must]
+    check.py --coverage
 
   paths      project roots or files (default: .)
   --only     keep rules whose ID starts with one of these (`A11Y,MENU-06`)
@@ -15,6 +16,9 @@ each with its level and title from references/.
 
 Paths in the output are relative to the first path (the project root). A
 finding about the project as a whole prints `(project)` in place of a file.
+
+  --coverage print, per reference file, how many rules a script checks and
+             which (the table in SKILL.md), then exit
 
 Exit code 1 when any finding is left, 0 when clean, 2 on bad usage.
 """
@@ -48,11 +52,25 @@ def catalogue():
             m = re.match(r"### ([A-Z0-9]+-\d+): (.*)", line)
             if m:
                 cur = m.group(1)
-                rules[cur] = {"title": m.group(2).strip(), "level": "?", "file": f}
+                rules[cur] = {"title": m.group(2).strip(), "level": "?", "file": f, "check": "review"}
+            if cur and re.match(r"- Check: `script`", line):
+                rules[cur]["check"] = "script"
             m = re.match(r"- Level: `?(must|should)", line)
             if m and cur:
                 rules[cur]["level"] = m.group(1)
     return rules
+
+
+def coverage():
+    """Markdown table rows: reference file, scripted of total, scripted IDs."""
+    by_file = {}
+    for rid, info in catalogue().items():
+        by_file.setdefault(info["file"], []).append((rid, info["check"]))
+    rows = []
+    for f in sorted(by_file):
+        scripted = [r for r, c in by_file[f] if c == "script"]
+        rows.append(f"| `references/{f}` | {len(scripted)} of {len(by_file[f])} | {', '.join(scripted) or '-'} |")
+    return rows
 
 
 def git(*args, cwd):
@@ -89,6 +107,9 @@ def main(argv):
             if i + 1 < len(argv) and not argv[i + 1].startswith("-") and not os.path.exists(argv[i + 1]):
                 base = argv[i + 1]
                 i += 1
+        elif a == "--coverage":
+            print("\n".join(coverage()))
+            return 0
         elif a == "--must":
             must = True
         elif a.startswith("-"):

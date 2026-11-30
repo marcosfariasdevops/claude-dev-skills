@@ -99,7 +99,7 @@ Show row actions on focus as well as hover, or keep them visible.
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `review`
+- Check: `script` (platform.py)
 - Source: https://developer.android.com/reference/kotlin/androidx/compose/ui/input/pointer/package-summary, "Modifier that lets a developer define a pointer icon to display when the cursor is hovered over the element."
 
 The package summary lists the modifier as common code (`Cmn`). Use Hand for links and custom clickable surfaces; Text for editable text.
@@ -186,7 +186,7 @@ Choose per platform: `meta = true` on macOS, `ctrl = true` elsewhere.
 
 - Scope: `desktop`; window: `any`
 - Level: `should`
-- Check: `review`
+- Check: `script` (platform.py)
 - Source: https://kotlinlang.org/docs/multiplatform/compose-desktop-menu-bar.html, "You can create a menu bar for a specific window using the `MenuBar()` composable."
 
 `Menu("File", mnemonic = 'F') { Item("Copy", onClick = ..., shortcut = KeyShortcut(Key.C, ctrl = true)); Separator() }`. On macOS it lands in the system menu bar. Use `CheckboxItem` and `RadioButtonItem` for state.
