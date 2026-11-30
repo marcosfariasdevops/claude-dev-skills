@@ -58,6 +58,25 @@ class ConventionsTest(unittest.TestCase):
         inherited = self.ui("class A { @Composable override fun Surface(modifier: Modifier) { } }")
         self.assertNotIn("API-04", inherited)
 
+    def test_api_04_skips_declarations_without_a_body(self):
+        out = self.ui("interface Host {\n    @Composable fun DragArea(modifier: Modifier, content: @Composable () -> Unit)\n}\n"
+                      "expect class P { @Composable fun Pane(modifier: Modifier) }\n"
+                      "abstract class S { @Composable abstract fun Slot(modifier: Modifier) }")
+        self.assertNotIn("API-04", out)
+        self.assertNotIn("API-02", out)
+        self.assertIn("API-04", self.ui("@Composable fun Card(modifier: Modifier) { }"))
+
+    def test_name_04_skips_state_readers(self):
+        for body in (
+            "@Composable fun autoload(list: L): Boolean { val lib = LocalLib.current; return remember(lib) { lib.a(list) }.collectAsState(true).value }",
+            "@Composable fun systemTheme(): SystemTheme { val ctx = LocalContext.current; return remember(ctx) { SystemTheme(ctx) } }",
+            "@Composable fun dark(): Boolean { val d = isSystemInDarkTheme(); return remember(d) { !d } }",
+            "@Composable fun count(): Int = remember { flow }.collectAsState(0).value",
+            "@Composable fun label(n: Int): String { val s = remember(n) { n * 2 }; return stringResource(R.x, s) }",
+        ):
+            self.assertNotIn("NAME-04", self.ui(body), body)
+        self.assertIn("NAME-04", self.ui("@Composable fun appState(): AppState { return remember { AppState() } }"))
+
     def test_api_05_single_modifier_parameter(self):
         bad = "@Composable fun Card(modifier: Modifier = Modifier, contentModifier: Modifier = Modifier) { }"
         self.assertIn("API-05", self.ui(bad))

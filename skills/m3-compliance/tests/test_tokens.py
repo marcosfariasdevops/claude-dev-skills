@@ -31,6 +31,33 @@ class TokensTest(unittest.TestCase):
         })
         self.assertEqual(out, "")
 
+    def test_hex_parsers_why_comments_and_scrims_pass(self):
+        out = self.findings({UI: """
+            @Composable fun S() {
+                val c = when (n) { 6 -> Color(0xFF000000 or v) else -> Color(0xFF000000 and v) }
+                val a = Modifier.background(Color(0xFF123456)) // why: the brand colour of the logo, no theme role
+                // why: the album art needs a fixed ink, the theme has none
+                val b = listOf(
+                    Color(0xFF111111),
+                    Color(0xFF222222),
+                )
+                Box(Modifier.background(Color(0x99000000)))
+                Box(Modifier.background(Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color.Transparent))))
+            }
+        """})
+        self.assertEqual(out, "")
+
+    def test_a_solid_literal_after_an_unrelated_why_comment_still_fails(self):
+        out = self.findings({UI: """
+            @Composable fun S() {
+                // why: the fade lasts one second
+                val t = 1
+                Box(Modifier.background(Color(0xFF123456)))
+                Box(Modifier.background(Color(0xFF000000)))
+            }
+        """})
+        self.assertEqual(out.count("COLOR-01"), 2, out)
+
 
 if __name__ == "__main__":
     unittest.main()
