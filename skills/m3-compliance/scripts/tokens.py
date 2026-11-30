@@ -7,7 +7,7 @@ Flags, in UI code that is not part of the theme:
             `Color.Black` pass: they are the usual ink on media (video,
             artwork) where no theme role applies. Also passing:
               - a hex parser (`Color(0xFF000000 or v)`: the literal is a mask)
-              - a translucent black or white scrim (`Color(0x99000000)`) over media
+              - a translucent black or white scrim (`Color(0x99000000)`, alpha 25% to 99%) over media
               - a colour on a line, or in a statement, whose comment above or
                 beside it says `why:` (a documented exception)
   font      `fontSize = NN.sp` / `TextStyle(fontSize = ...)` instead of
@@ -56,7 +56,7 @@ def is_mask(text, m):
 
 def is_scrim(m):
     h = HEX.search(m.group(0))
-    return bool(h) and int(h.group(1)[:2], 16) < 0xFF and h.group(1)[2:].upper() in ("000000", "FFFFFF")
+    return bool(h) and 0x40 <= int(h.group(1)[:2], 16) < 0xFF and h.group(1)[2:].upper() in ("000000", "FFFFFF")
 
 
 def documented(raw_lines, text, offset):
@@ -93,7 +93,7 @@ def scan(paths):
             continue
         raw = kt.read(path)
         text = kt.strip(raw)
-        raw_lines = raw.splitlines()
+        raw_lines = raw.split("\n")
         if "@Composable" not in text and "Modifier" not in text:
             continue
         for name, pattern, message in CHECKS:

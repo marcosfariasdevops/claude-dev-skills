@@ -58,6 +58,9 @@ class TokensTest(unittest.TestCase):
         """})
         self.assertEqual(out.count("COLOR-01"), 2, out)
 
+    def test_a_faint_translucent_divider_is_not_a_scrim(self):
+        self.assertIn("COLOR-01", self.findings({UI: "@Composable fun S() { Box(Modifier.background(Color(0x1F000000))) }\n"}))
+
 
 if __name__ == "__main__":
     unittest.main()

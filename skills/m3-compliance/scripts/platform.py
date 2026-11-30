@@ -11,7 +11,8 @@
   TIP-01     an `IconButton` (or icon-only FAB) not inside `TooltipBox` /
              `TooltipArea` or a project composable that calls one; covers DESK-06, FAB-06 and MENU-08.
              A button with a `Text` in its content, or a `Text` beside it in
-             the same block, already shows its name and is skipped.
+             the same block, already shows its name and is skipped (a known trade-off:
+             a row's title beside its delete button also skips it).
   TIP-02     `enableUserInput = false` on a tooltip
   FAB-02     a FAB positioned by hand with `Modifier.align`/`offset`
   SIZE-01/02 a FAB or icon button given `Modifier.size` off its token sizes
