@@ -10,6 +10,7 @@ Versioned Claude Code skills and agents.
 
 - `project-setup`: sets a repo up to one standard (scripts/ layout, a dev toolbox built from the CI image, hooks, Forgejo CI, AGENTS.md, ADRs) with a stack profile (`rust-kirigami`), and keeps it there: `check` reports drift, `sync` fixes it.
 - `parallel-issues`: works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them.
+- `kde-compliance`: checks KDE apps (Kirigami and QML) against the KDE Human Interface Guidelines, QML and Kirigami conventions, ki18n, and platform integration (desktop file, metainfo, About page, icon theme, window state).
 - `m3-compliance`: checks Compose Multiplatform UI code against Material 3 (adaptive and Expressive), accessibility, desktop and Compose project conventions.
 
 ## Workflow
