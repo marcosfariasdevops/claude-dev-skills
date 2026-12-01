@@ -1,0 +1,5 @@
+<!-- standard:begin stack -->
+- Stack: Rust (edition 2024, the image's toolchain) with CXX-Qt for the bridge and QML with Kirigami for the UI ([ADR 0002](docs/adr/0002-stack.md)). A Cargo workspace: `crates/core` is plain Rust with no Qt (the logic and its tests: parsing, the model, talking to the tool), `crates/app` holds the `#[cxx_qt::bridge]` modules (listed in `crates/app/build.rs`) and the QML in `crates/app/qml` (listed in the `QmlModule` there). Keep bridges thin: they convert and forward to `core`.
+- UI: follow the [KDE Human Interface Guidelines](https://develop.kde.org/hig/). Use Kirigami and QtQuick.Controls components and `Kirigami.Units` and `Kirigami.Theme` instead of hard-coded sizes and colours.
+- Checks, as CI runs them: `sh scripts/dev/box sh scripts/check/rust.sh` (`cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` with the lints in the root `Cargo.toml`, `cargo test --workspace --locked`, `qmllint` on every QML file). Format with `sh scripts/dev/box cargo fmt --all` before committing. Run the app with `sh scripts/dev/box cargo run -p {{name}}`.
+<!-- standard:end stack -->

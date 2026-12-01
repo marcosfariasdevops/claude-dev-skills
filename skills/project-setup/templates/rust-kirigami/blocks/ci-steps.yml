@@ -1,0 +1,5 @@
+      # standard:begin rust-steps
+      - name: rust
+        if: ${{ !startsWith(github.event.pull_request.title, 'WIP:') }}
+        run: sh scripts/check/rust.sh
+      # standard:end rust-steps
