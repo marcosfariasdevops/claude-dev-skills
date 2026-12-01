@@ -19,7 +19,7 @@ All paths below are relative to this skill's directory.
    python3 scripts/check.py <project-root> [--changed [BASE]] [--only PREFIX,...] [--must]
    ```
 
-   Findings come grouped by rule, `must` first, each with its file and line. Done when the command has run and you have its output (exit 1 means findings, 0 means clean).
+   Findings come grouped by rule, `must` first, each with its file and line relative to `<project-root>`; a rule about the whole project (no context menu anywhere) prints `(project)` instead of a file. `--changed` leaves the `(project)` findings out. Done when the command has run and you have its output (exit 1 means findings, 0 means clean).
 
 3. **Read the rules the change touches.** Open each reference file whose branch the UI touches:
 
@@ -49,6 +49,22 @@ partial       NAV-01  [must] ui/App.kt:30: rail at medium, but the bar stays at 
 ```
 
 End with the count per verdict, and the rules you could not judge from the source (runtime behaviour, visuals) as things to check in the running app.
+
+## What the scripts check
+
+The scripts decide only what source text decides; every other rule is `review` and is yours to judge in step 4. Scripted rules per reference file (`python3 scripts/check.py --coverage` prints this table; a test keeps it in step with the catalogue):
+
+| File | Scripted | Rules |
+|---|---|---|
+| `references/accessibility.md` | 12 of 48 | A11Y-01, A11Y-03, A11Y-04, A11Y-05, A11Y-06, A11Y-08, A11Y-10, A11Y-11, A11Y-13, A11Y-24, A11Y-29, A11Y-31 |
+| `references/adaptive.md` | 6 of 52 | LAYOUT-01, LAYOUT-02, LAYOUT-06, NAV-02, NAV-05, NAV-06 |
+| `references/components.md` | 11 of 201 | MENU-04, MENU-06, MENU-08, DIALOG-06, SHEET-05, FAB-02, FAB-06, TIP-01, TIP-02, SNACK-04, TAB-01 |
+| `references/conventions.md` | 13 of 45 | NAME-01, NAME-03, NAME-04, API-02, API-03, API-04, API-05, API-07, STATE-05, STATE-07, STRUCT-02, STRUCT-06, PREVIEW-02 |
+| `references/desktop.md` | 9 of 32 | DESK-01, DESK-06, DESK-11, DESK-13, DESK-14, DESK-20, DESK-22, DESK-23, DESK-26 |
+| `references/foundations.md` | 7 of 83 | COLOR-01, COLOR-02, COLOR-03, TYPE-01, TYPE-05, SHAPE-01, MOTION-01 |
+| `references/sizes.md` | 2 of 12 | SIZE-01, SIZE-02 |
+
+A clean run therefore says nothing about the other rules: components, adaptive, accessibility and foundations are mostly judgement. Desktop checks run when the project has a desktop target: a `desktopMain`/`jvmMain` source set, a `*.desktop.kt` or `*.jvm.kt` file, or desktop-only API (`Window`, `ContextMenuArea`, a scrollbar, `pointerHoverIcon`), which Compose Multiplatform usually keeps in `commonMain`.
 
 ## Script findings that are wrong
 

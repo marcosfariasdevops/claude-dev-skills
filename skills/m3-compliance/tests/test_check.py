@@ -1,5 +1,7 @@
+import glob
 import os
 import subprocess
+import sys
 import unittest
 
 from helpers import project, run
@@ -38,6 +40,31 @@ class CheckTest(unittest.TestCase):
         out = run(check, [root, "--changed", "HEAD"])[1]
         self.assertIn("A.kt", out)
         self.assertNotIn("B.kt", out)
+
+    def test_every_script_runs_isolated(self):
+        # `python3 -I` drops the script directory from sys.path; SKILL.md runs check.py that way
+        scripts = os.path.join(os.path.dirname(__file__), "..", "scripts")
+        root = project({UI: "val x = 1\n"})
+        for path in sorted(glob.glob(os.path.join(scripts, "*.py"))):
+            if os.path.basename(path) in ("kt.py", "m3page.py"):
+                continue
+            r = subprocess.run([sys.executable, "-I", path, root], capture_output=True, text=True)
+            self.assertNotIn("ModuleNotFoundError", r.stderr, os.path.basename(path))
+            self.assertEqual(r.returncode, 0, os.path.basename(path) + r.stderr)
+
+    def test_paths_are_relative_to_the_project_root(self):
+        root = project({UI: BAD})
+        out = run(check, [root])[1]
+        self.assertIn(f"\n  {UI}:1: ", out)
+        self.assertNotIn("../", out)
+
+    def test_project_level_findings_have_no_file_and_line(self):
+        root = project({"src/commonMain/kotlin/ui/A.kt": "@Composable fun A(modifier: Modifier = Modifier) { LazyColumn { } }\n",
+                        "src/jvmMain/kotlin/ui/B.jvm.kt": "val x = 1\n"})
+        out = run(check, [root])[1]
+        self.assertIn("DESK-01", out)
+        self.assertIn("\n  (project): desktop target has no context menus", out)
+        self.assertNotRegex(out, r"B\.jvm\.kt:1")
 
     def test_bad_flag(self):
         self.assertEqual(run(check, ["--nope"])[0], 2)
