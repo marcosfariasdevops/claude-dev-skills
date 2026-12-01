@@ -3,7 +3,7 @@
 # Re-run after adding a skill or agent. An existing file that is not one of
 # our links is left alone and reported.
 set -eu
-repo=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd)
 home=${CLAUDE_HOME:-$HOME/.claude}
 mkdir -p "$home/skills" "$home/agents"
 
