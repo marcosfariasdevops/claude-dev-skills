@@ -1,0 +1,1 @@
+description = "Rust (CXX-Qt) + QML/Kirigami KDE desktop app: a Cargo workspace with crates/core (pure Rust) and crates/app (bridges and QML)"

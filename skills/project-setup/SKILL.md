@@ -1,0 +1,54 @@
+---
+name: project-setup
+description: Set up a new repository to one standard, or bring an existing one back to it - organized scripts/ (dev, check, ci, hooks), a dev box (a toolbox built from the CI job's own image, so no tooling on the host), Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs and docs/testing.md, plus a stack profile (rust-kirigami for now). Use when the user starts a new project or repo ("create a new project", "set up the repo", "scaffold"), asks to standardise, align or update a repo's tooling, scripts, hooks or CI to the standard, or changes the standard itself and wants it rolled out ("sync the standard", "update all projects"). Not for KMP/Gradle repos like tyba, which keep their own setup.
+---
+
+# project-setup
+
+One standard for every repo: the same `scripts/` layout, the same dev box, the same hooks and CI shape, the same docs. `scripts/project.py` writes it into a repo (`new`), reports where a repo drifted (`check`) and puts it back (`sync`). Paths below are relative to this skill's directory.
+
+## What a repo gets
+
+| Path | Owner | What |
+| --- | --- | --- |
+| `scripts/dev/setup.sh`, `scripts/dev/box` | standard | Once per machine: tea and its login, hooks, the image, the toolbox. `box <cmd>` runs a command in the toolbox |
+| `scripts/check/*` | standard | Conventional Commits, docs links and paths, the ADR index, the stack's gate (`rust.sh`) |
+| `scripts/ci/image.sh`, `scripts/hooks/*` | standard | Builds the one image CI and the box share; commit-msg and pre-commit (gitleaks) |
+| `.forgejo/ci.Containerfile`, `.forgejo/workflows/ci.yml` | repo, with standard blocks | The image and the pull request pipeline |
+| `AGENTS.md`, `README.md`, `scripts/README.md` | repo, with standard blocks | Agent rules and the workflow; the project's own lines stay its own |
+| `docs/adr/`, `docs/testing.md`, source tree | repo | Seeded once: ADR 0001 (dev box), 0002 (stack), the test guide, a buildable skeleton |
+| `.standard.toml` | repo | Profile and values; `sync` renders from it |
+
+**Managed** means `sync` overwrites it: every file the standard ships under `scripts/` except `scripts/README.md`, and every `standard:begin <name>` ... `standard:end <name>` block in any file. Everything else is the repo's after `new`. A repo-specific script goes in `scripts/` under a name the standard does not ship.
+
+Profiles: `python3 scripts/project.py profiles`. `rust-kirigami`: a Cargo workspace, `crates/core` (plain Rust, no Qt, the tests) and `crates/app` (CXX-Qt bridges, QML/Kirigami UI), clippy `all` + `pedantic` as errors, qmllint.
+
+## New repo
+
+1. Create the repo on the forge (`tea repos create --owner <org> --name <name> --description ...`), clone it to `~/Projects/<name>`, `git switch -c master` if it is empty.
+2. `python3 scripts/project.py new ~/Projects/<name> --profile rust-kirigami --name <name> --title <Title> --app-id <reverse.dns.AppName> --description "<one line>"`. It refuses files that already exist; move them away first.
+3. Fill in what only the project knows: the "What it is" line and any project rules in `AGENTS.md` (outside the blocks), the README intro, the tool's packages in the Containerfile below the standard blocks (bump the image tag in `ci.yml`).
+4. `sh scripts/dev/setup.sh` (the first image build takes minutes: run it in the background and tell the user), then `sh scripts/dev/box sh scripts/check/<stack>.sh` must pass. For rust-kirigami, `sh scripts/dev/box cargo generate-lockfile` first and commit `Cargo.lock`.
+5. The first commit (`chore: scaffold ...`) goes to `master`, then `git push -u origin master` and `git push origin master:dev`. From here on the repo's `AGENTS.md` git rules apply.
+
+## Existing repo
+
+- `python3 scripts/project.py check <repo>` lists each drift: `missing <path>`, `changed <path>` (a managed file), `not executable <path>`, `block <names> in <path>`. Exit 1 when there is any, 2 on a setup error.
+- To fix it, follow the repo's git rules (issue, branch, pull request), run `python3 scripts/project.py sync <repo>`, read `git diff`, run the stack's check in the box, commit `chore: sync the project-setup standard`.
+- A repo with no `.standard.toml` was never set up: move the conflicting files aside, run `new`, then carry the project's content back into the seeded files by hand.
+
+## Changing the standard
+
+The standard lives here, so a change is a claude-toolkit pull request, then a rollout:
+
+1. Edit `templates/base/` (every profile) or `templates/<profile>/`. A profile file replaces base's at the same path; `blocks/<file>` are only included (`{{include:blocks/<file>}}`), and `{{value}}` takes `name`, `title`, `app_id`, `description`, `date`, `crate` (the name with `_`), `qml_uri` or `qml_path`. Managed files take no values, so they are byte-identical across repos.
+2. Add or adjust a test in `tests/test_project.py`; run `python3 -m unittest discover -s tests -t tests`.
+3. Roll out: find the repos with `ls ~/Projects/*/.standard.toml`, then per repo a branch, `sync`, the stack check in the box, a pull request. A Containerfile block change also needs the image tag bumped in that repo's `ci.yml`.
+
+A new profile is a new `templates/<profile>/` with `profile.toml` (`description`), the `blocks/` that base includes (`agents-stack.md`, `readme-stack.md`, `scripts-checks.md`, `containerfile`, `ci-env.yml`, `ci-steps.yml`), its gate in `scripts/check/`, `docs/adr/0002-stack.md`, `docs/testing.md` and the source skeleton. Prove it with `new` into a scratch repo and the gate in the box before using it on a real one.
+
+## Gotchas
+
+- The local Forgejo runner takes `localhost/<name>-ci:<n>` from this host's podman: build the image (`setup.sh` or `scripts/ci/image.sh`) before the first pull request, or CI cannot start.
+- `scripts/dev/box` resets `PATH` to the image's, so a rustup or other host toolchain in `~/.cargo/bin` does not shadow the box's. `toolbox enter` (no command) keeps your shell's `PATH`.
+- The runner's cache volume is shared: rust-kirigami keeps `CARGO_TARGET_DIR` per repo (`/ci-cache/target/<name>`).

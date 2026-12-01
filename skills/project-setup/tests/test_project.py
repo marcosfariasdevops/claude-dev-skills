@@ -1,0 +1,201 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import project  # noqa: E402
+
+CONFIG = {
+    "profile": "rust-kirigami",
+    "name": "demo-gui",
+    "title": "Demo",
+    "app_id": "dev.example.DemoGui",
+    "description": "A demo app.",
+    "date": "2026-12-01",
+}
+
+
+class RepoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.written = project.new(self.repo, dict(CONFIG))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def edit(self, rel, old, new):
+        path = self.repo / rel
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1))
+
+
+class NewTest(RepoTest):
+    def test_fresh_repo_has_no_drift(self):
+        self.assertEqual(project.plan(self.repo), [])
+
+    def test_every_value_is_rendered(self):
+        for rel in self.written:
+            text = (self.repo / rel).read_text()
+            self.assertNotRegex(text, r"\{\{(include:|[a-z_]+\}\})", rel)
+
+    def test_values_land(self):
+        self.assertIn('name = "demo-gui"', (self.repo / "crates/app/Cargo.toml").read_text())
+        self.assertIn('QML_MODULE: &str = "dev.example.demogui"', (self.repo / "crates/app/build.rs").read_text())
+        self.assertIn("qrc:/qt/qml/dev/example/demogui/qml/Main.qml", (self.repo / "crates/app/src/main.rs").read_text())
+        self.assertIn("use demo_gui_core::about;", (self.repo / "crates/app/src/main.rs").read_text())
+        self.assertIn("image: localhost/demo-gui-ci:1", (self.repo / ".forgejo/workflows/ci.yml").read_text())
+
+    def test_profile_blocks_are_included(self):
+        self.assertIn("rust.sh", (self.repo / "scripts/README.md").read_text())
+        self.assertIn("qt6-qtbase-devel", (self.repo / ".forgejo/ci.Containerfile").read_text())
+
+    def test_blocks_dir_is_not_written(self):
+        self.assertFalse((self.repo / "blocks").exists())
+        self.assertFalse((self.repo / "profile.toml").exists())
+
+    def test_scripts_are_executable(self):
+        for rel in ("scripts/dev/box", "scripts/dev/setup.sh", "scripts/hooks/commit-msg", "scripts/check/rust.sh"):
+            self.assertTrue(os.access(self.repo / rel, os.X_OK), rel)
+        self.assertFalse(os.access(self.repo / "scripts/README.md", os.X_OK))
+
+    def test_adr_index_matches_the_script(self):
+        index = subprocess.run(["sh", "scripts/check/adr-index.sh"], cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertEqual(index.stdout, (self.repo / "docs/adr/README.md").read_text())
+        self.assertIn("0002-stack.md", index.stdout)
+
+    def test_config_round_trips(self):
+        self.assertEqual(project.read_config(self.repo), CONFIG)
+
+    def test_refuses_a_repo_that_has_the_files(self):
+        with self.assertRaisesRegex(project.StandardError, "AGENTS.md"):
+            project.new(self.repo, dict(CONFIG))
+
+
+class ValuesTest(unittest.TestCase):
+    def test_rejects_bad_values(self):
+        for field, bad in (("name", "Demo GUI"), ("app_id", "demo"), ("description", 'say "hi"'), ("profile", "nope")):
+            with self.subTest(field=field), self.assertRaises(project.StandardError):
+                project.values({**CONFIG, field: bad})
+
+    def test_unknown_template_value_fails(self):
+        with self.assertRaisesRegex(project.StandardError, "nope"):
+            project.render("x {{nope}}", "rust-kirigami", project.values(CONFIG))
+
+    def test_leaves_other_braces_alone(self):
+        text = "${{ github.sha }} {{.ImageName}}"
+        self.assertEqual(project.render(text, "rust-kirigami", project.values(CONFIG)), text)
+
+
+class SyncTest(RepoTest):
+    def sync(self):
+        problems = project.plan(self.repo)
+        for _, rel, text in problems:
+            project.write(self.repo, rel, text)
+        return [p for p, _, _ in problems]
+
+    def test_changed_managed_file_is_restored(self):
+        self.edit("scripts/dev/box", "set -eu", "set -u")
+        self.assertEqual(self.sync(), ["changed scripts/dev/box"])
+        self.assertIn("set -eu", (self.repo / "scripts/dev/box").read_text())
+        self.assertEqual(project.plan(self.repo), [])
+
+    def test_missing_managed_file_is_written_executable(self):
+        (self.repo / "scripts/check/commits.sh").unlink()
+        self.assertEqual(self.sync(), ["missing scripts/check/commits.sh"])
+        self.assertTrue(os.access(self.repo / "scripts/check/commits.sh", os.X_OK))
+
+    def test_lost_executable_bit_is_drift(self):
+        (self.repo / "scripts/dev/setup.sh").chmod(0o644)
+        self.assertEqual(self.sync(), ["not executable scripts/dev/setup.sh"])
+        self.assertTrue(os.access(self.repo / "scripts/dev/setup.sh", os.X_OK))
+
+    def test_project_text_outside_blocks_is_kept(self):
+        self.edit("AGENTS.md", "- What it is: A demo app.", "- What it is: our own words.")
+        self.edit("Cargo.toml", 'cxx-qt = "0.10"', 'cxx-qt = "0.10"\nserde = "1"')
+        self.assertEqual(self.sync(), [])
+        self.assertIn("our own words", (self.repo / "AGENTS.md").read_text())
+
+    def test_edited_block_is_restored_and_the_rest_kept(self):
+        self.edit("AGENTS.md", "- What it is: A demo app.", "- What it is: our own words.")
+        self.edit("AGENTS.md", "Never commit to `dev`", "Commit anywhere")
+        self.assertEqual(self.sync(), ["block git in AGENTS.md"])
+        text = (self.repo / "AGENTS.md").read_text()
+        self.assertIn("Never commit to `dev`", text)
+        self.assertIn("our own words", text)
+
+    def test_blocks_of_other_lengths_are_replaced_in_place(self):
+        path = self.repo / ".forgejo/workflows/ci.yml"
+        text = path.read_text()
+        text = text.replace("      - name: docs\n        run: sh scripts/check/docs.sh\n", "")
+        text = text.replace("        run: sh scripts/check/rust.sh\n", "        run: sh scripts/check/rust.sh\n        timeout-minutes: 30\n")
+        path.write_text(text + "      - name: extra\n        run: true\n")
+        self.assertEqual(self.sync(), ["block common-steps, rust-steps in .forgejo/workflows/ci.yml"])
+        text = path.read_text()
+        self.assertIn("run: sh scripts/check/docs.sh", text)
+        self.assertNotIn("timeout-minutes", text)
+        self.assertTrue(text.endswith("      - name: extra\n        run: true\n"))
+
+    def test_missing_block_is_appended(self):
+        path = self.repo / "AGENTS.md"
+        lines = path.read_text().splitlines()
+        b, e = project.blocks(path.read_text())["standard"]
+        path.write_text("\n".join(lines[:b] + lines[e + 1 :]) + "\n")
+        self.assertEqual(self.sync(), ["block standard in AGENTS.md"])
+        self.assertIn("standard:begin standard", path.read_text())
+
+    def test_unbalanced_block_is_an_error(self):
+        self.edit("AGENTS.md", "<!-- standard:end git -->\n", "")
+        with self.assertRaisesRegex(project.StandardError, "git"):
+            project.plan(self.repo)
+
+
+class CliTest(RepoTest):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, str(Path(project.__file__)), *args], capture_output=True, text=True)
+
+    def test_check_exit_codes(self):
+        self.assertEqual(self.run_cli("check", str(self.repo)).returncode, 0)
+        (self.repo / "scripts/dev/box").write_text("x\n")
+        result = self.run_cli("check", str(self.repo))
+        self.assertEqual((result.returncode, result.stdout), (1, "changed scripts/dev/box\n"))
+        self.assertEqual(self.run_cli("sync", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_cli("check", str(self.repo)).returncode, 0)
+
+    def test_check_without_config_explains(self):
+        (self.repo / ".standard.toml").unlink()
+        result = self.run_cli("check", str(self.repo))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("new first", result.stderr)
+
+    def test_profiles_lists_rust_kirigami(self):
+        self.assertIn("rust-kirigami:", self.run_cli("profiles").stdout)
+
+
+class ShellTest(RepoTest):
+    def test_commit_header(self):
+        for header, ok in (("feat(ui): device list (#3)", True), ("Merge branch 'dev'", True), ("added stuff", False)):
+            result = subprocess.run(["sh", "scripts/check/commit-header.sh"], cwd=self.repo, input=header + "\n", capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, ok, header)
+
+    def test_image_tag(self):
+        result = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "localhost/demo-gui-ci:1\n")
+
+    def test_docs_check_passes_on_a_fresh_repo(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        result = subprocess.run(["sh", "scripts/check/docs.sh"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_scripts_parse(self):
+        for rel in sorted(p for p in self.written if project.executable(p)):
+            subprocess.run(["sh", "-n", rel], cwd=self.repo, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

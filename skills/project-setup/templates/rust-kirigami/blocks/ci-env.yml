@@ -1,0 +1,6 @@
+    env:
+      # standard:begin rust-env
+      # why: the runner's cache volume keeps the registry and the build between jobs; one target dir per repo
+      CARGO_HOME: /ci-cache/cargo-home
+      CARGO_TARGET_DIR: /ci-cache/target/{{name}}
+      # standard:end rust-env
