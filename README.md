@@ -4,7 +4,8 @@ Versioned Claude Code skills and agents.
 
 - `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/` and `tests/` beside it.
 - `agents/<name>.md`: a subagent.
-- `sh install.sh` links every skill into `~/.claude/skills/` and every agent into `~/.claude/agents/` (`CLAUDE_HOME` moves the target). Edit here; the links pick it up.
+- `AGENTS.md`: how to work in this repo.
+- `sh scripts/install.sh` links every skill into `~/.claude/skills/` and every agent into `~/.claude/agents/` (`CLAUDE_HOME` moves the target). Edit here; the links pick it up.
 
 ## Skills
 
