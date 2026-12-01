@@ -110,6 +110,106 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(out.count("DESK-14"), 1, out)
         self.assertIn("B.kt:1", out)
 
+    def desk_14(self, body):
+        """DESK-14 findings for a file with `body` in a project that has a scrollbar elsewhere."""
+        out = self.out({
+            "src/commonMain/kotlin/Frame.kt": "@Composable fun Frame() { VerticalScrollbar(a) }\n",
+            "src/commonMain/kotlin/B.kt": body,
+        })
+        return [ln for ln in out.splitlines() if "DESK-14" in ln]
+
+    def test_desk_14_counts_a_primary_vertical_scroll(self):
+        for body in ("@Composable fun B() { LazyColumn { } }\n",
+                     "@Composable fun B() { LazyVerticalGrid(GridCells.Fixed(2)) { } }\n",
+                     "@Composable fun B() { LazyVerticalStaggeredGrid(c) { } }\n",
+                     "@Composable fun B() { Column(Modifier.fillMaxSize().verticalScroll(s)) { } }\n"):
+            self.assertEqual(len(self.desk_14(body)), 1, body)
+
+    def test_desk_14_skips_horizontal_scrolls(self):
+        for body in ("@Composable fun B() { LazyRow { } }\n",
+                     "@Composable fun B() { LazyHorizontalGrid(GridCells.Fixed(2)) { } }\n",
+                     "@Composable fun B() { LazyHorizontalStaggeredGrid(c) { } }\n",
+                     "@Composable fun B() { Row(Modifier.horizontalScroll(s)) { } }\n"):
+            self.assertEqual(self.desk_14(body), [], body)
+
+    def test_desk_14_skips_scrolls_inside_dialogs_sheets_and_menus(self):
+        for container in ("AlertDialog(onDismissRequest = {}, text = { %s })", "Dialog(onDismissRequest = {}) { %s }",
+                          "BasicAlertDialog(onDismissRequest = {}) { %s }", "DialogWindow(onCloseRequest = {}) { %s }",
+                          "ModalBottomSheet(onDismissRequest = {}) { %s }", "DropdownMenu(expanded, onDismiss) { %s }"):
+            for scroll in ("LazyColumn { }", "Column(Modifier.verticalScroll(s)) { }"):
+                body = "@Composable fun B() { " + container % scroll + " }\n"
+                self.assertEqual(self.desk_14(body), [], body)
+
+    def test_desk_14_skips_scrolls_inside_a_project_dialog_wrapper(self):
+        out = self.out({
+            "src/commonMain/kotlin/Frame.kt": "@Composable fun Frame() { VerticalScrollbar(a) }\n",
+            "src/commonMain/kotlin/D.kt": "@Composable fun AppDialog(c: @Composable () -> Unit) { AlertDialog(onDismissRequest = {}, text = { c() }) }\n"
+                                          "@Composable fun AppPage(c: @Composable () -> Unit) = Dialog(onClose) { c() }\n"
+                                          "@Composable fun Info() = AppDialog { Column(Modifier.verticalScroll(s)) { } }\n",
+            "src/commonMain/kotlin/B.kt": "@Composable fun B() { AppDialog { LazyColumn { } }\nAppPage { LazyVerticalGrid(c) { } } }\n",
+        })
+        self.assertNotIn("DESK-14", out)
+
+    def test_desk_14_skips_a_helper_only_called_from_overlays(self):
+        out = self.out({
+            "src/commonMain/kotlin/Frame.kt": "@Composable fun Frame() { VerticalScrollbar(a) }\n",
+            "src/commonMain/kotlin/D.kt": "@Composable fun D() { AlertDialog(onDismissRequest = {}, text = { Body() }) }\n"
+                                          "@Composable fun S() { ModalBottomSheet(onDismissRequest = {}) { Other() } }\n",
+            "src/commonMain/kotlin/Body.kt": "@Composable fun Body() { Inner() }\n@Composable fun Inner() { LazyColumn { } }\n"
+                                             "@Composable fun Other() { Column(Modifier.verticalScroll(s)) { } }\n",
+        })
+        self.assertNotIn("DESK-14", out)
+
+    def test_desk_14_skips_a_local_content_lambda_only_used_in_an_overlay(self):
+        frame = "@Composable fun Frame() { VerticalScrollbar(a) }\n"
+        inside = "@Composable fun D() {\n    val body: @Composable ColumnScope.() -> Unit = {\n        LazyColumn { }\n    }\n    AlertDialog(onDismissRequest = {}, text = { body() })\n}\n"
+        outside = inside.replace("AlertDialog(onDismissRequest = {}, text = { body() })", "Column { body() }")
+        other = "@Composable fun E() { Column { body() } }\n"
+        self.assertNotIn("DESK-14", self.out({"src/commonMain/kotlin/Frame.kt": frame, "src/commonMain/kotlin/D.kt": inside}))
+        self.assertEqual(self.out({"src/commonMain/kotlin/Frame.kt": frame, "src/commonMain/kotlin/D.kt": outside}).count("DESK-14"), 1)
+        # a same-named lambda in another file is not this one
+        out = self.out({"src/commonMain/kotlin/Frame.kt": frame, "src/commonMain/kotlin/D.kt": inside, "src/commonMain/kotlin/E.kt": other})
+        self.assertNotIn("DESK-14", out)
+
+    def test_desk_14_counts_a_helper_that_is_also_called_outside_overlays(self):
+        out = self.out({
+            "src/commonMain/kotlin/Frame.kt": "@Composable fun Frame() { VerticalScrollbar(a) }\n",
+            "src/commonMain/kotlin/D.kt": "@Composable fun D() { AlertDialog(onDismissRequest = {}, text = { Body() }) }\n"
+                                          "@Composable fun Screen() { Body() }\n",
+            "src/commonMain/kotlin/Body.kt": "@Composable fun Body() { LazyColumn { } }\n",
+        })
+        self.assertEqual(out.count("DESK-14"), 1, out)
+        self.assertIn("Body.kt:1", out)
+
+    def test_desk_14_counts_a_helper_nobody_calls(self):
+        out = self.out({
+            "src/commonMain/kotlin/Frame.kt": "@Composable fun Frame() { VerticalScrollbar(a) }\n",
+            "src/commonMain/kotlin/Body.kt": "@Composable fun Body() { LazyColumn { } }\n",
+        })
+        self.assertEqual(out.count("DESK-14"), 1, out)
+
+    def test_desk_14_counts_the_scroll_after_a_dialog_in_the_same_file(self):
+        body = "@Composable fun B() { AlertDialog(onDismissRequest = {}, text = { LazyColumn { } })\nLazyColumn { } }\n"
+        self.assertEqual(len(self.desk_14(body)), 1)
+        self.assertIn("B.kt:2", self.desk_14(body)[0])
+
+    def test_desk_14_why_comment_marks_a_deliberate_omission(self):
+        for body in ("@Composable fun B() {\n    // why: over the video, a bar would cover it\n    LazyColumn { }\n}\n",
+                     "@Composable fun B() {\n    LazyColumn { } // why: the pane is short\n}\n",
+                     "@Composable fun B() {\n    /* why: sits over the video */\n    Column(Modifier.verticalScroll(s)) { }\n}\n"):
+            self.assertEqual(self.desk_14(body), [], body)
+
+    def test_desk_14_a_plain_comment_or_a_far_why_is_not_a_reason(self):
+        for body in ("@Composable fun B() {\n    // the list\n    LazyColumn { }\n}\n",
+                     "@Composable fun B() {\n    // why: x\n    Spacer()\n    Spacer()\n    LazyColumn { }\n}\n"):
+            self.assertEqual(len(self.desk_14(body)), 1, body)
+
+    def test_desk_14_why_on_one_scroll_leaves_a_later_one_counted(self):
+        body = "@Composable fun B() {\n    // why: over video\n    LazyColumn { }\n    LazyColumn { }\n}\n"
+        lines = self.desk_14(body)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("B.kt:4", lines[0])
+
     def test_desk_14_counts_a_project_scrollbar_wrapper(self):
         out = self.out({
             "src/commonMain/kotlin/A.kt": "@Composable fun ScrollFrame(c: @Composable () -> Unit) { Box { c(); VerticalScrollbar(a) } }\n",
