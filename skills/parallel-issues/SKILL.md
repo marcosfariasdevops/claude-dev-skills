@@ -47,10 +47,10 @@ The costs this skill avoids, in order: CI rounds spent on code that does not com
 7. **Watch, do not poll per agent.** When an agent reports its pull request ready, add it to one watcher, run in the background under a Monitor:
 
    ```sh
-   python3 scripts/watch.py <pr> [<pr> ...] [--interval 60] [--remote origin]
+   python3 scripts/watch.py <pr> [<pr> ...] [--interval 60] [--remote origin] [--settled | --once]
    ```
 
-   It prints one line per change of a pull request's CI state or title and exits when every pull request has merged or closed (`--settled` exits once none is pending). On `failure`: read the failing job's log as the card says, and resume the agent that owns the pull request with the failing check and its log excerpt; it fixes, runs the cheap checks, pushes once. Start the reviewer on each pull request when it is marked ready, in parallel with CI. Done when every pull request of the wave is green and reviewed, or blocked with a stated reason.
+   It prints one line per change of a pull request's CI state or title and exits when every pull request has merged or closed (`--settled` exits once none is pending; `--once` prints the current state and exits). On `failure`: read the failing job's log as the card says, and resume the agent that owns the pull request with the failing check and its log excerpt; it fixes, runs the cheap checks, pushes once. Start the reviewer on each pull request when it is marked ready, in parallel with CI. Done when every pull request of the wave is green and reviewed, or blocked with a stated reason.
 
 8. **Next wave.** The user merges; you never merge. Start wave n+1 from the updated integration branch once the wave it overlaps with has merged. Done when every wave has run.
 

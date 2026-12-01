@@ -57,10 +57,10 @@ def combine(states):
     return "pending" if "pending" in states else "success"
 
 
-def snapshot_github(n, remote_dir):
+def snapshot_github(n, owner, repo):
     out = subprocess.run(
-        ["gh", "pr", "view", str(n), "--json", "title,state,isDraft,statusCheckRollup,url"],
-        cwd=remote_dir, capture_output=True, text=True, check=True,
+        ["gh", "pr", "view", str(n), "--repo", f"{owner}/{repo}", "--json", "title,state,isDraft,statusCheckRollup,url"],
+        capture_output=True, text=True, check=True,
     ).stdout
     pr = json.loads(out)
     ci, failing = ci_github(pr.get("statusCheckRollup"))
@@ -121,7 +121,7 @@ def main(argv=None):
     while True:
         for n in a.prs:
             try:
-                s = snapshot_github(n, ".") if kind == "github" else snapshot_gitea(n, base, owner, repo, token)
+                s = snapshot_github(n, owner, repo) if kind == "github" else snapshot_gitea(n, base, owner, repo, token)
             except Exception as e:  # why: a network blip or a rate limit must not end the watch
                 if errors.get(n) != str(e):
                     print(f"PR {n} error: {e}", flush=True)
