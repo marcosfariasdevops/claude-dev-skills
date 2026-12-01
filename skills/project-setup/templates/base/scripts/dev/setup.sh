@@ -53,8 +53,10 @@ if podman image exists "$tag"; then
 else
   sh scripts/ci/image.sh
 fi
-current=$(podman container inspect "$name" --format '{{.ImageName}}' 2>/dev/null || true)
-if [ "$current" = "$tag" ]; then
+# why: compare image ids, not tags, so a box made before the image was rebuilt is made again
+id=$(podman image inspect "$tag" --format '{{.Id}}')
+current=$(podman container inspect "$name" --format '{{.Image}}' 2>/dev/null || true)
+if [ "$current" = "$id" ]; then
   echo "toolbox $name is on $tag"
 else
   [ -z "$current" ] || toolbox rm -f "$name" >/dev/null
