@@ -301,6 +301,11 @@ class ShellTest(RepoTest):
         self.assertRegex(text, r"dnf install .*ShellCheck hadolint codespell")
         self.assertRegex(text, r"sha256sum -c")  # actionlint, a binary
         self.assertRegex(text, r"--require-hashes")  # zizmor, a wheel
+        self.assertIn('SHELL ["/bin/bash", "-o", "pipefail", "-c"]', text)
+
+    def test_ci_grants_the_job_read_access_only(self):
+        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        self.assertIn("permissions:\n  contents: read\n", text)
 
     def test_scripts_parse(self):
         for rel in sorted(p for p in self.written if project.executable(p)):
