@@ -1,1 +1,1 @@
-, `rust.sh` (fmt, clippy, tests, qmllint)
+, `rust.sh` (fmt, clippy, tests, rustdoc, qmlformat, qmllint)

@@ -55,6 +55,21 @@ class NewTest(RepoTest):
         self.assertIn("rust.sh", (self.repo / "scripts/README.md").read_text())
         self.assertIn("qt6-qtbase-devel", (self.repo / ".forgejo/ci.Containerfile").read_text())
 
+    def test_gate_checks_rustdoc_qmlformat_and_strict_qmllint(self):
+        gate = (self.repo / "scripts/check/rust.sh").read_text()
+        for part in ('RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked', "qmlformat", "--unused-imports warning", "--multiline-strings warning"):
+            self.assertIn(part, gate)
+
+    def test_seeded_lint_policy(self):
+        cargo = (self.repo / "Cargo.toml").read_text()
+        for lint in ("cognitive_complexity", "excessive_nesting", "undocumented_unsafe_blocks", "allow_attributes_without_reason", "unwrap_used", "expect_used", 'unsafe_code = "deny"'):
+            self.assertIn(lint, cargo)
+        self.assertNotIn("unsafe_op_in_unsafe_fn", cargo)
+        clippy = (self.repo / "clippy.toml").read_text()
+        for setting in ("cognitive-complexity-threshold = 25", "too-many-lines-threshold = 100", "excessive-nesting-threshold = 5"):
+            self.assertIn(setting, clippy)
+        self.assertIn("unsafe_code", (self.repo / "crates/app/src/main.rs").read_text())
+
     def test_rust_step_holds_the_target_dir_lock(self):
         self.assertIn('run: flock "$CARGO_TARGET_DIR.lock" sh scripts/check/rust.sh', (self.repo / ".forgejo/workflows/ci.yml").read_text())
 
