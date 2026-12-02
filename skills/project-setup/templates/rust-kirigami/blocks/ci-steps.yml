@@ -1,5 +1,7 @@
       # standard:begin rust-steps
       - name: rust
         if: ${{ !startsWith(github.event.pull_request.title, 'WIP:') }}
-        run: sh scripts/check/rust.sh
+        # why: runs of different pull requests share one CARGO_TARGET_DIR on the runner's cache volume and may overlap; the lock keeps two
+        # rust.sh from running each other's test binaries or reading each other's target/cxxqt QML module
+        run: flock "$CARGO_TARGET_DIR.lock" sh scripts/check/rust.sh
       # standard:end rust-steps
