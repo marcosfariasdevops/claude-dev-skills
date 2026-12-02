@@ -55,6 +55,9 @@ class NewTest(RepoTest):
         self.assertIn("rust.sh", (self.repo / "scripts/README.md").read_text())
         self.assertIn("qt6-qtbase-devel", (self.repo / ".forgejo/ci.Containerfile").read_text())
 
+    def test_rust_step_holds_the_target_dir_lock(self):
+        self.assertIn('run: flock "$CARGO_TARGET_DIR.lock" sh scripts/check/rust.sh', (self.repo / ".forgejo/workflows/ci.yml").read_text())
+
     def test_blocks_dir_is_not_written(self):
         self.assertFalse((self.repo / "blocks").exists())
         self.assertFalse((self.repo / "profile.toml").exists())
@@ -133,7 +136,7 @@ class SyncTest(RepoTest):
         path = self.repo / ".forgejo/workflows/ci.yml"
         text = path.read_text()
         text = text.replace("      - name: docs\n        run: sh scripts/check/docs.sh\n", "")
-        text = text.replace("        run: sh scripts/check/rust.sh\n", "        run: sh scripts/check/rust.sh\n        timeout-minutes: 30\n")
+        text = text.replace("scripts/check/rust.sh\n", "scripts/check/rust.sh\n        timeout-minutes: 30\n")
         path.write_text(text + "      - name: extra\n        run: true\n")
         self.assertEqual(self.sync(), ["block common-steps, rust-steps in .forgejo/workflows/ci.yml"])
         text = path.read_text()
