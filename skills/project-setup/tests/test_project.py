@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -191,6 +192,36 @@ class ShellTest(RepoTest):
         subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
         result = subprocess.run(["sh", "scripts/check/docs.sh"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def hook_env(self, tools):
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        for tool in ("git", "sed", "dirname", "sh"):
+            (bin_dir / tool).symlink_to(shutil.which(tool))
+        for name, body in tools.items():
+            (bin_dir / name).write_text("#!/bin/sh\n" + body)
+            (bin_dir / name).chmod(0o755)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        return {"PATH": str(bin_dir), "HOME": str(bin_dir)}
+
+    def run_hook(self, env):
+        return subprocess.run(["/bin/sh", "scripts/hooks/pre-commit"], cwd=self.repo, env=env, capture_output=True, text=True)
+
+    def test_pre_commit_uses_the_host_gitleaks(self):
+        env = self.hook_env({"gitleaks": 'echo "host $*"; exit 3\n'})
+        result = self.run_hook(env)
+        self.assertEqual((result.returncode, result.stdout.split()[:2]), (3, ["host", "git"]))
+
+    def test_pre_commit_falls_back_to_the_box(self):
+        env = self.hook_env({"toolbox": "exit 0\n", "podman": "exit 0\n"})
+        (self.repo / "scripts/dev/box").write_text('#!/bin/sh\necho "box $*"; exit 4\n')
+        result = self.run_hook(env)
+        self.assertEqual((result.returncode, result.stdout.split()[:2]), (4, ["box", "gitleaks"]))
+
+    def test_pre_commit_skips_with_a_notice_when_neither_exists(self):
+        result = self.run_hook(self.hook_env({"podman": "exit 1\n", "toolbox": "exit 0\n"}))
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("skipping the secret scan", result.stderr)
 
     def test_scripts_parse(self):
         for rel in sorted(p for p in self.written if project.executable(p)):
