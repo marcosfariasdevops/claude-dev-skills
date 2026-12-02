@@ -127,7 +127,7 @@ def main(argv):
     root = paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]) or "."
     keep = changed_files(root, base) if changed else None
     by_rule = {}
-    for path, line, rule, msg in sorted(set(findings)):
+    for path, line, rule, msg in sorted(set(findings), key=lambda f: (f[0] or "", f[1], f[2], f[3])):
         if only and not any(rule.startswith(p) for p in only):
             continue
         if must and rules.get(rule, {}).get("level") != "must":

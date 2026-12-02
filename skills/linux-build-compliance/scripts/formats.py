@@ -71,7 +71,7 @@ def pkgbuild(report, src):
     for n, line in enumerate(src.lines, 1):
         m = re.match(r"\s*pkgver\s*=\s*['\"]?([^'\"\s$]+)['\"]?\s*$", line)
         if m and "-" in m.group(1) and not src.documented(n):
-            report.add(src.path, n, "ARCH-03", f'pkgver "{m.group(1)}" has a hyphen; use "." or "_" (e.g. 1.2.0alpha.1)')
+            report.add(src.path, n, "ARCH-03", f'pkgver "{m.group(1)}" has a hyphen; drop it before a pre-release (1.2.0alpha1 sorts before 1.2.0), use "_" otherwise')
     for arch in [""] + sorted(set(re.findall(r"^\s*source_(\w+)\s*=", src.text, re.M))):
         sources = shell_array(src.text, "source" + ("_" + arch if arch else ""))
         if not sources:
