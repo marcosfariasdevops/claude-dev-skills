@@ -5,14 +5,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
 
-# why: a newer push or edit makes the running job's result stale
+# why: a newer push or edit makes the running job's result stale. Pull requests run side by side, each job in a build directory of
+# its own (the stack's target step)
 concurrency:
   group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
-
-# why: the job reads the repository and nothing else; a job that writes asks for it itself
-permissions:
-  contents: read
 
 jobs:
   check:

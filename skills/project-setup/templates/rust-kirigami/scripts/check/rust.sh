@@ -6,6 +6,7 @@
 #   sh scripts/check/rust.sh shared      every crate but the frontends .standard.toml lists (frontends = ["kde"] leaves out
 #                                        crates/frontend-kde), in the base image; the whole workspace when it lists none
 #   sh scripts/check/rust.sh <frontend>  crates/frontend-<frontend>, in that frontend's image
+# NO_TESTS=1 leaves out cargo test.
 set -eu
 cd "$(dirname "$0")/../.."
 frontends=$(sed -n 's/^frontends *= *\[\(.*\)\] *$/\1/p' .standard.toml | tr -d '",')
@@ -32,7 +33,8 @@ else
   cargo fmt "$@" --check
 fi
 cargo clippy "$@" --all-targets --locked -- -D warnings
-cargo test "$@" --locked
+# why: a CI job that runs the tests elsewhere (under coverage, say) sets NO_TESTS=1 so they do not run twice
+[ -n "${NO_TESTS:-}" ] || cargo test "$@" --locked
 # why: broken and private intra-doc links are rustdoc warnings, which pass unless they are errors
 RUSTDOCFLAGS="-D warnings" cargo doc "$@" --no-deps --locked
 # why: the part's QML files; a part without any (the shared crates) has nothing to format or lint, and its image no Qt tools
