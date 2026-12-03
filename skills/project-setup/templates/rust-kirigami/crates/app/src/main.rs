@@ -1,3 +1,6 @@
+// why: the CXX-Qt bridge modules expand to unsafe code; the rest of the workspace denies it
+#![allow(unsafe_code, reason = "the cxx_qt bridge generates unsafe code")]
+
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use {{crate}}_core::about;
 

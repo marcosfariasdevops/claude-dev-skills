@@ -55,6 +55,21 @@ class NewTest(RepoTest):
         self.assertIn("rust.sh", (self.repo / "scripts/README.md").read_text())
         self.assertIn("qt6-qtbase-devel", (self.repo / ".forgejo/ci.Containerfile").read_text())
 
+    def test_gate_checks_rustdoc_qmlformat_and_strict_qmllint(self):
+        gate = (self.repo / "scripts/check/rust.sh").read_text()
+        for part in ('RUSTDOCFLAGS="-D warnings" cargo doc "$@" --no-deps --locked', "qmlformat", "--unused-imports warning", "--multiline-strings warning"):
+            self.assertIn(part, gate)
+
+    def test_seeded_lint_policy(self):
+        cargo = (self.repo / "Cargo.toml").read_text()
+        for lint in ("cognitive_complexity", "excessive_nesting", "undocumented_unsafe_blocks", "allow_attributes_without_reason", "unwrap_used", "expect_used", 'unsafe_code = "deny"'):
+            self.assertIn(lint, cargo)
+        self.assertNotIn("unsafe_op_in_unsafe_fn", cargo)
+        clippy = (self.repo / "clippy.toml").read_text()
+        for setting in ("cognitive-complexity-threshold = 25", "too-many-lines-threshold = 100", "excessive-nesting-threshold = 5"):
+            self.assertIn(setting, clippy)
+        self.assertIn("unsafe_code", (self.repo / "crates/app/src/main.rs").read_text())
+
     def test_rust_step_holds_the_target_dir_lock(self):
         self.assertIn(
             """run: flock "$CARGO_TARGET_DIR.lock" sh -c 'git ls-files -z | xargs -0 touch -- && sh scripts/check/rust.sh shared'""",
@@ -314,7 +329,7 @@ class ShellTest(RepoTest):
         code, calls = self.rust("shared", frontends=["kde"])
         crates = "-p demo-gui -p demo-gui-core -p demo-gui-frontend-headless"
         self.assertEqual((code, calls), (0, [f"cargo fmt {crates} --check", f"cargo clippy {crates} --all-targets --locked -- -D warnings",
-                                             f"cargo test {crates} --locked"]))
+                                             f"cargo test {crates} --locked", f"cargo doc {crates} --no-deps --locked"]))
 
     def test_rust_shared_without_frontends_is_the_workspace(self):
         code, calls = self.rust("shared")
@@ -360,6 +375,87 @@ class ShellTest(RepoTest):
         result = self.run_hook(self.hook_env({"podman": "exit 1\n", "toolbox": "exit 0\n"}))
         self.assertEqual(result.returncode, 0)
         self.assertIn("skipping the secret scan", result.stderr)
+
+    def test_commits_check_fails_closed_on_a_bad_range(self):
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=self.repo, capture_output=True, text=True, check=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "chore: scaffold")
+        git("commit", "-q", "--allow-empty", "-m", "added stuff")
+        run = lambda rng: subprocess.run(["sh", "scripts/check/commits.sh", rng], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(run("HEAD~1..HEAD").returncode, 1)
+        self.assertEqual(run("HEAD~1..HEAD~1").returncode, 0)
+        bad = run("origin/nothing..HEAD")
+        self.assertNotEqual(bad.returncode, 0, "an invalid range must not pass")
+
+    def lint_env(self, tools):
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        for tool in ("git", "sh", "grep", "head", "xargs", "tr", "mktemp", "wc", "rm", "cat", "sed", "dirname"):
+            (bin_dir / tool).symlink_to(shutil.which(tool))
+        for name in tools:
+            (bin_dir / name).write_text('#!/bin/sh\necho "$0 $*" >> "$LINT_LOG"\n')
+            (bin_dir / name).chmod(0o755)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True)
+        log = bin_dir / "log"
+        return {"PATH": str(bin_dir), "HOME": str(bin_dir), "LINT_LOG": str(log)}, log
+
+    def run_lint(self, env):
+        return subprocess.run(["/bin/sh", "scripts/check/lint.sh"], cwd=self.repo, env=env, capture_output=True, text=True)
+
+    def test_lint_runs_every_tool_over_its_files(self):
+        env, log = self.lint_env(["shellcheck", "actionlint", "zizmor", "hadolint", "codespell"])
+        result = self.run_lint(env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = log.read_text()
+        for tool in ("shellcheck", "actionlint", "zizmor", "hadolint", "codespell"):
+            self.assertIn("/" + tool + " ", calls)
+        self.assertIn("scripts/dev/box", calls)  # a script with no .sh suffix
+        self.assertIn("scripts/hooks/pre-commit", calls)
+        self.assertIn(".forgejo/workflows/ci.yml", calls)
+        self.assertIn(".forgejo/ci.Containerfile", calls)
+
+    def test_lint_fails_when_a_tool_is_missing(self):
+        env, _ = self.lint_env(["shellcheck", "actionlint", "zizmor", "hadolint"])
+        result = self.run_lint(env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("codespell is not installed", result.stderr)
+
+    def test_lint_fails_when_a_tool_finds_something(self):
+        env, _ = self.lint_env(["shellcheck", "actionlint", "zizmor", "hadolint", "codespell"])
+        (Path(env["PATH"]) / "shellcheck").write_text("#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.run_lint(env).returncode, 1)
+
+    def test_lint_passes_codespell_the_repos_ignore_file(self):
+        (self.repo / ".codespell-ignore").write_text("ba\n")
+        env, log = self.lint_env(["shellcheck", "actionlint", "zizmor", "hadolint", "codespell"])
+        self.assertEqual(self.run_lint(env).returncode, 0)
+        self.assertIn("--ignore-words .codespell-ignore", log.read_text())
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")
+    def test_managed_scripts_pass_shellcheck(self):
+        scripts = sorted(p for p in self.written if project.executable(p))
+        result = subprocess.run(["shellcheck", "-x", "--source-path=SCRIPTDIR", *scripts], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_ci_checks_lint_and_the_whole_history_on_a_push(self):
+        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        self.assertIn("run: sh scripts/check/lint.sh", text)
+        self.assertIn("run: gitleaks git --no-banner --redact .\n", text)
+        self.assertIn("github.event_name == 'push'", text)
+
+    def test_base_image_is_pinned_and_the_lint_tools_are_in_it(self):
+        text = (self.repo / ".forgejo/ci.Containerfile").read_text()
+        self.assertRegex(text, r"(?m)^FROM \S+:45@sha256:[0-9a-f]{64} AS base$")
+        self.assertRegex(text, r"dnf install .*ShellCheck hadolint codespell")
+        self.assertRegex(text, r"sha256sum -c")  # actionlint, a binary
+        self.assertRegex(text, r"--require-hashes")  # zizmor, a wheel
+        self.assertIn('SHELL ["/bin/bash", "-o", "pipefail", "-c"]', text)
+
+    def test_ci_grants_the_job_read_access_only(self):
+        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        self.assertIn("permissions:\n  contents: read\n", text)
 
     def test_scripts_parse(self):
         for rel in sorted(p for p in self.written if project.executable(p)):

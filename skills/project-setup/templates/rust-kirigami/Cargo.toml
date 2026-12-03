@@ -16,5 +16,15 @@ cxx-qt-build = "0.10"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
+# why: restriction lints that keep the code small and honest; each one is fixed, not allowed, and an unavoidable allow
+# carries a reason
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+
+# why: unsafe is denied everywhere; the crate that holds the CXX-Qt bridge allows it, with a reason, where it is needed
 [workspace.lints.rust]
-unsafe_op_in_unsafe_fn = "warn"
+unsafe_code = "deny"
