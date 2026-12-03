@@ -86,6 +86,18 @@ class ValuesTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(project.StandardError):
                 project.values({**CONFIG, field: bad})
 
+    def test_frontends_are_the_profile_s(self):
+        project.values({**CONFIG, "frontends": ["kde"]})
+        for bad in (["gtk"], "kde", [1]):
+            with self.subTest(frontends=bad), self.assertRaises(project.StandardError):
+                project.values({**CONFIG, "frontends": bad})
+
+    def test_own_is_path_and_block(self):
+        project.values({**CONFIG, "own": ["AGENTS.md:stack"]})
+        for bad in (["stack"], "AGENTS.md:stack", ["AGENTS.md:"]):
+            with self.subTest(own=bad), self.assertRaises(project.StandardError):
+                project.values({**CONFIG, "own": bad})
+
     def test_unknown_template_value_fails(self):
         with self.assertRaisesRegex(project.StandardError, "nope"):
             project.render("x {{nope}}", "rust-kirigami", project.values(CONFIG))
@@ -151,6 +163,57 @@ class SyncTest(RepoTest):
         path.write_text("\n".join(lines[:b] + lines[e + 1 :]) + "\n")
         self.assertEqual(self.sync(), ["block standard in AGENTS.md"])
         self.assertIn("standard:begin standard", path.read_text())
+
+    def test_missing_seed_file_stays_missing(self):
+        shutil.rmtree(self.repo / "crates/app")
+        (self.repo / "docs/testing.md").unlink()
+        self.assertEqual(self.sync(), [])
+
+    def test_missing_file_with_blocks_is_written(self):
+        (self.repo / "AGENTS.md").unlink()
+        self.assertEqual(self.sync(), ["missing AGENTS.md"])
+
+    def configure(self, **fields):
+        project.write_config(self.repo, {**project.read_config(self.repo), **fields})
+
+    def test_owned_block_is_left_alone(self):
+        self.configure(own=["AGENTS.md:stack", "scripts/README.md:table"])
+        self.edit("AGENTS.md", "`crates/app` holds", "`crates/frontend-kde` holds")
+        path = self.repo / "scripts/README.md"
+        lines = path.read_text().splitlines()
+        b, e = project.blocks(path.read_text())["table"]
+        path.write_text("\n".join(lines[:b] + lines[e + 1 :]) + "\n")
+        self.edit("AGENTS.md", "Never commit to `dev`", "Commit anywhere")
+        self.assertEqual(self.sync(), ["block git in AGENTS.md"])
+        self.assertIn("`crates/frontend-kde` holds", (self.repo / "AGENTS.md").read_text())
+        self.assertNotIn("standard:begin table", path.read_text())
+
+    def test_owning_a_block_the_standard_does_not_ship_is_an_error(self):
+        self.configure(own=["AGENTS.md:nope"])
+        with self.assertRaisesRegex(project.StandardError, "AGENTS.md:nope"):
+            project.plan(self.repo)
+
+    def test_retired_block_is_replaced_in_place(self):
+        path = self.repo / ".forgejo/ci.Containerfile"
+        fresh = path.read_text()
+        lines = fresh.splitlines()
+        found = project.blocks(fresh)
+        old = ["# standard:begin rust-kirigami", "RUN dnf install rust qt6-qtbase-devel", "# standard:end rust-kirigami"]
+        path.write_text("\n".join(lines[: found["rust"][0]] + old + lines[found["kirigami"][1] + 1 :] + ["# the repo's own"]) + "\n")
+        self.assertEqual(self.sync(), ["block rust, kirigami, rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(path.read_text(), fresh + "# the repo's own\n")
+
+    def test_retired_block_alone_is_removed(self):
+        path = self.repo / ".forgejo/ci.Containerfile"
+        fresh = path.read_text()
+        path.write_text(fresh + "# standard:begin rust-kirigami\nRUN true\n# standard:end rust-kirigami\n")
+        self.assertEqual(self.sync(), ["block rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(path.read_text(), fresh)
+
+    def test_config_keeps_frontends_and_own(self):
+        self.configure(frontends=["kde"], own=["AGENTS.md:stack"])
+        self.assertEqual(project.read_config(self.repo), {**CONFIG, "frontends": ["kde"], "own": ["AGENTS.md:stack"]})
+        self.assertEqual(project.plan(self.repo), [])
 
     def test_unbalanced_block_is_an_error(self):
         self.edit("AGENTS.md", "<!-- standard:end git -->\n", "")
