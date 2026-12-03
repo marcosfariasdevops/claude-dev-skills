@@ -12,7 +12,7 @@ One standard for every repo: the same `scripts/` layout, the same dev box, the s
 | Path | Owner | What |
 | --- | --- | --- |
 | `scripts/dev/setup.sh`, `scripts/dev/box` | standard | Once per machine: tea and its login, hooks, the image, the toolbox. `box <cmd>` runs a command in the toolbox |
-| `scripts/check/*` | standard | Conventional Commits, docs links and paths, the ADR index, the stack's gate (`rust.sh`) |
+| `scripts/check/*` | standard | Conventional Commits, lint of the repo's own shell scripts, workflows, Containerfiles and spelling (`lint.sh`), docs links and paths, the ADR index, the stack's gate (`rust.sh`) |
 | `scripts/ci/image.sh`, `scripts/hooks/*` | standard | Builds the one image CI and the box share; commit-msg and pre-commit (gitleaks) |
 | `.forgejo/ci.Containerfile`, `.forgejo/workflows/ci.yml` | repo, with standard blocks | The image and the pull request pipeline |
 | `AGENTS.md`, `README.md`, `scripts/README.md` | repo, with standard blocks | Agent rules and the workflow; the project's own lines stay its own |
@@ -49,6 +49,7 @@ A new profile is a new `templates/<profile>/` with `profile.toml` (`description`
 
 ## Gotchas
 
+- `lint.sh` fails on a missing tool instead of skipping it, so a Containerfile that lost one of ShellCheck, hadolint, codespell, actionlint or zizmor fails the gate. The base image is pinned by digest; to take a newer one, read the digest with `skopeo inspect --format '{{.Digest}}' docker://registry.fedoraproject.org/fedora-toolbox:45` and bump the image tag in each repo. A repo keeps its codespell words in `.codespell-ignore`, and its runner labels for actionlint in `.github/actionlint.yaml`.
 - The local Forgejo runner takes `localhost/<name>-ci:<n>` from this host's podman: build the image (`setup.sh` or `scripts/ci/image.sh`) before the first pull request, or CI cannot start.
 - `scripts/dev/box` resets `PATH` to the image's, so a rustup or other host toolchain in `~/.cargo/bin` does not shadow the box's. `toolbox enter` (no command) keeps your shell's `PATH`.
 - The runner's cache volume is shared: rust-kirigami keeps `CARGO_TARGET_DIR` per repo (`/ci-cache/target/<name>`).
