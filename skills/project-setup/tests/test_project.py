@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -70,11 +71,27 @@ class NewTest(RepoTest):
             self.assertIn(setting, clippy)
         self.assertIn("unsafe_code", (self.repo / "crates/app/src/main.rs").read_text())
 
-    def test_rust_step_holds_the_target_dir_lock(self):
+    def test_rust_step_holds_its_build_dir_lock(self):
         self.assertIn(
-            """run: flock "$CARGO_TARGET_DIR.lock" sh -c 'git ls-files -z | xargs -0 touch -- && sh scripts/check/rust.sh shared'""",
+            """run: flock -o "$TARGET_DIR.lock" sh -c 'git ls-files -z | xargs -0 touch -- && CARGO_TARGET_DIR=/ci-target sh scripts/check/rust.sh shared'""",
             (self.repo / ".forgejo/workflows/ci.yml").read_text(),
         )
+
+    def test_every_lock_in_ci_closes_its_descriptor(self):
+        # why: without -o the sccache server the first compile starts inherits the lock and holds it until its idle timeout
+        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        locks = re.findall(r"(?m)^\s*run: (flock(?: -\w+)* )", text)
+        self.assertTrue(locks)
+        self.assertEqual([lock for lock in locks if " -o" not in lock], [])
+
+    def test_ci_builds_through_sccache_in_a_dir_per_job(self):
+        ci = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        for line in ("RUSTC_WRAPPER: sccache", "SCCACHE_DIR: /ci-cache/demo-gui/sccache", "SCCACHE_SERVER_UDS: /tmp/sccache.sock",
+                     "CARGO_INCREMENTAL: '0'", "TARGET_DIR: /ci-cache/demo-gui/target/", 'run: sh scripts/ci/target.sh "$TARGET_DIR"',
+                     "run: sccache --show-stats"):
+            self.assertIn(line, ci)
+        self.assertNotIn("CARGO_TARGET_DIR: ", ci)
+        self.assertRegex((self.repo / ".forgejo/ci.Containerfile").read_text(), r"dnf install .* sccache")
 
     def test_blocks_dir_is_not_written(self):
         self.assertFalse((self.repo / "blocks").exists())
@@ -218,20 +235,49 @@ class SyncTest(RepoTest):
         found = project.blocks(fresh)
         old = ["# standard:begin rust-kirigami", "RUN dnf install rust qt6-qtbase-devel", "# standard:end rust-kirigami"]
         path.write_text("\n".join(lines[: found["rust"][0]] + old + lines[found["kirigami"][1] + 1 :] + ["# the repo's own"]) + "\n")
-        self.assertEqual(self.sync(), ["block rust, kirigami, rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(self.sync(), ["block rust, kirigami, rust-kirigami in .forgejo/ci.Containerfile", "image tag 2 in .forgejo/workflows/ci.yml"])
         self.assertEqual(path.read_text(), fresh + "# the repo's own\n")
 
     def test_retired_block_alone_is_removed(self):
         path = self.repo / ".forgejo/ci.Containerfile"
         fresh = path.read_text()
         path.write_text(fresh + "# standard:begin rust-kirigami\nRUN true\n# standard:end rust-kirigami\n")
-        self.assertEqual(self.sync(), ["block rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(self.sync(), ["block rust-kirigami in .forgejo/ci.Containerfile", "image tag 2 in .forgejo/workflows/ci.yml"])
         self.assertEqual(path.read_text(), fresh)
 
     def test_config_keeps_frontends_and_own(self):
         self.configure(frontends=["kde"], own=["AGENTS.md:stack"])
         self.assertEqual(project.read_config(self.repo), {**CONFIG, "frontends": ["kde"], "own": ["AGENTS.md:stack"]})
         self.assertEqual(project.plan(self.repo), [])
+
+    def test_containerfile_change_bumps_every_ci_image_tag(self):
+        self.edit(".forgejo/ci.Containerfile", "sccache", "nothing")
+        ci = self.repo / ".forgejo/workflows/ci.yml"
+        ci.write_text(ci.read_text().replace("image: localhost/demo-gui-ci:1", "image: localhost/demo-gui-ci-base:4"))
+        release = self.repo / ".forgejo/workflows/release.yml"
+        release.write_text("jobs:\n  a:\n    container:\n      image: localhost/demo-gui-ci-kde:4\n"
+                           "  b:\n    container:\n      image: 'localhost/demo-gui-package-build-kde:6'\n")
+        self.assertEqual(sorted(self.sync()), ["block rust in .forgejo/ci.Containerfile",
+                                               "image tag 5 in .forgejo/workflows/ci.yml", "image tag 5 in .forgejo/workflows/release.yml"])
+        self.assertIn("image: localhost/demo-gui-ci-base:5", ci.read_text())
+        self.assertIn("image: localhost/demo-gui-ci-kde:5", release.read_text())
+        self.assertIn("package-build-kde:6", release.read_text())
+        self.assertEqual(project.plan(self.repo), [])
+
+    def test_bump_joins_a_workflow_block_change(self):
+        self.edit(".forgejo/ci.Containerfile", "sccache", "nothing")
+        self.edit(".forgejo/workflows/ci.yml", "RUSTC_WRAPPER: sccache", "RUSTC_WRAPPER: ''")
+        self.assertEqual(sorted(self.sync()), ["block rust in .forgejo/ci.Containerfile",
+                                               "block rust-env in .forgejo/workflows/ci.yml, image tag 2 in .forgejo/workflows/ci.yml"])
+        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
+        self.assertIn("RUSTC_WRAPPER: sccache", text)
+        self.assertIn("image: localhost/demo-gui-ci:2", text)
+
+    def test_owned_containerfile_block_bumps_nothing(self):
+        self.configure(own=[".forgejo/ci.Containerfile:rust"])
+        self.edit(".forgejo/ci.Containerfile", "sccache", "nothing")
+        self.assertEqual(self.sync(), [])
+        self.assertIn("image: localhost/demo-gui-ci:1", (self.repo / ".forgejo/workflows/ci.yml").read_text())
 
     def test_unbalanced_block_is_an_error(self):
         self.edit("AGENTS.md", "<!-- standard:end git -->\n", "")
@@ -309,6 +355,15 @@ class ShellTest(RepoTest):
         self.assertEqual(result.returncode, 1)
         self.assertIn("bump them together", result.stderr)
 
+    def rust_env(self, extra, *args):
+        self.rust_extra = extra
+        try:
+            return self.rust(*args)
+        finally:
+            self.rust_extra = {}
+
+    rust_extra = {}
+
     def rust(self, *args, frontends=None):
         if frontends is not None:
             project.write_config(self.repo, {**CONFIG, "frontends": frontends})
@@ -318,6 +373,7 @@ class ShellTest(RepoTest):
         # why: qmllint is an absolute path into the image's Qt, which the host running the tests may not have
         shutil.rmtree(self.repo / "crates/app/qml", ignore_errors=True)
         env, log = self.fake(cargo=1)
+        env.update(self.rust_extra)
         result = subprocess.run(["sh", "scripts/check/rust.sh", *args], cwd=self.repo, env=env, capture_output=True, text=True)
         return result.returncode, log.read_text().splitlines() if log.exists() else []
 
@@ -453,9 +509,41 @@ class ShellTest(RepoTest):
         self.assertRegex(text, r"--require-hashes")  # zizmor, a wheel
         self.assertIn('SHELL ["/bin/bash", "-o", "pipefail", "-c"]', text)
 
-    def test_ci_grants_the_job_read_access_only(self):
-        text = (self.repo / ".forgejo/workflows/ci.yml").read_text()
-        self.assertIn("permissions:\n  contents: read\n", text)
+    def test_forgejo_ci_has_no_permissions_block_and_zizmor_knows(self):
+        # why: Forgejo ignores permissions: and warns on every job; .forgejo/zizmor.yml turns the audit that asks for it off
+        self.assertNotIn("permissions:", (self.repo / ".forgejo/workflows/ci.yml").read_text())
+        self.assertIn("excessive-permissions:\n    disable: true", (self.repo / ".forgejo/zizmor.yml").read_text())
+
+    def test_missing_zizmor_config_is_written(self):
+        (self.repo / ".forgejo/zizmor.yml").unlink()
+        self.assertEqual(SyncTest.sync(self), ["missing .forgejo/zizmor.yml"])
+        self.assertIn("excessive-permissions", (self.repo / ".forgejo/zizmor.yml").read_text())
+
+    def test_lint_gives_forgejo_workflows_their_zizmor_config(self):
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/ci.yml").write_text("name: ci\n")
+        env, log = self.lint_env(["shellcheck", "actionlint", "zizmor", "hadolint", "codespell"])
+        self.assertEqual(self.run_lint(env).returncode, 0)
+        zizmor = [line for line in log.read_text().splitlines() if "/zizmor " in line]
+        self.assertEqual(len(zizmor), 2, zizmor)
+        self.assertIn("--config .forgejo/zizmor.yml .forgejo/workflows/ci.yml", zizmor[0])
+        self.assertNotIn("--config", zizmor[1])
+        self.assertIn(".github/workflows/ci.yml", zizmor[1])
+
+    def test_target_prune_removes_only_old_unlocked_dirs(self):
+        parent = self.repo / "volume"
+        for d in ("old", "new"):
+            (parent / d).mkdir(parents=True)
+        os.utime(parent / "old", (0, 0))
+        result = subprocess.run(["sh", "scripts/ci/target.sh", "--prune", str(parent)], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in parent.iterdir() if p.is_dir()), ["new"])
+
+    def test_rust_no_tests_leaves_out_cargo_test(self):
+        code, calls = self.rust_env({"NO_TESTS": "1"}, "shared")
+        self.assertEqual(code, 0)
+        self.assertFalse([c for c in calls if c.startswith("cargo test")], calls)
+        self.assertTrue([c for c in calls if c.startswith("cargo clippy")])
 
     def test_scripts_parse(self):
         for rel in sorted(p for p in self.written if project.executable(p)):

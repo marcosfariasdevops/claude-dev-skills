@@ -13,7 +13,8 @@ A file under scripts/ (but scripts/README.md) is managed: sync rewrites it whole
 project once written, except its standard:begin/standard:end blocks, which sync rewrites; sync writes a missing file
 only when it is managed or has blocks. .standard.toml may also list the toolkit frontends (frontends = ["kde"]) and the
 blocks the repo owns (own = ["AGENTS.md:stack"]), which sync leaves alone. A block a profile's profile.toml lists in
-retired_blocks is removed, and the blocks that replace it go where it was.
+retired_blocks is removed, and the blocks that replace it go where it was. When sync changes .forgejo/ci.Containerfile it
+bumps the number of every localhost/<name>-ci image tag in .forgejo/workflows, so the runner takes the new image once built.
 """
 
 import argparse
@@ -27,6 +28,8 @@ from pathlib import Path
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 CONFIG = ".standard.toml"
+CONTAINERFILE = ".forgejo/ci.Containerfile"
+WORKFLOWS = ".forgejo/workflows"
 FIELDS = ("profile", "name", "title", "app_id", "description", "date")
 OPTIONAL = ("frontends", "own")
 OWNED = re.compile(r"[^:\s]+:[\w-]+")
@@ -201,7 +204,34 @@ def plan(repo):
             problems.append((f"block {', '.join(names)} in {rel}", rel, merged))
     if unknown := sorted(owned - shipped):
         raise StandardError("own lists blocks the standard does not ship: " + ", ".join(f"{p}:{n}" for p, n in unknown))
+    if any(rel == CONTAINERFILE and (repo / rel).is_file() for _, rel, _ in problems):
+        problems = bump_images(repo, vals["name"], problems)
     return problems
+
+
+def bump_images(repo, name, problems):
+    """A change to the Containerfile makes a new image, so every localhost/<name>-ci[-<stage>]:<n> tag in the Forgejo workflows
+    takes the next number (one for all, as scripts/ci/image.sh wants): the runner would otherwise go on running the old image
+    under the old tag, without what the change put in it."""
+    tag = re.compile(rf"(image:\s*['\"]?localhost/{re.escape(name)}-ci(?:-[a-z0-9-]+)?:)(\d+)")
+    fixed = {rel: (problem, text) for problem, rel, text in problems}
+    texts = {}
+    for path in sorted((repo / WORKFLOWS).glob("*.y*ml")):
+        rel = path.relative_to(repo).as_posix()
+        texts[rel] = fixed[rel][1] if rel in fixed else path.read_text()
+    numbers = [int(m[2]) for text in texts.values() for m in tag.finditer(text)]
+    if not numbers:
+        return problems
+    n = max(numbers) + 1
+    for rel, text in texts.items():
+        bumped = tag.sub(lambda m: f"{m[1]}{n}", text)
+        if bumped == text:
+            continue
+        problem = f"image tag {n} in {rel}"
+        if rel in fixed:
+            problem = f"{fixed[rel][0]}, {problem}"
+        fixed[rel] = (problem, bumped)
+    return [(problem, rel, text) for rel, (problem, text) in fixed.items()]
 
 
 def write(repo, rel, text):

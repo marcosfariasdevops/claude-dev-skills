@@ -1,6 +1,15 @@
     env:
       # standard:begin rust-env
-      # why: the runner's cache volume keeps the registry and the build between jobs; one target dir per repo
+      # why: the runner's cache volume keeps the registry and the compiler cache between jobs, and each job's build of each pull request
+      # (or branch) in a directory of its own, TARGET_DIR, which the target step links to /ci-target (scripts/ci/target.sh)
       CARGO_HOME: /ci-cache/cargo-home
-      CARGO_TARGET_DIR: /ci-cache/target/{{name}}
+      TARGET_DIR: /ci-cache/{{name}}/target/${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}-check
+      # why: sccache (in the image) caches the compiled crates across pull requests on the volume, capped. It serves this job alone on a
+      # socket in the container: the job containers share the host's network, where its default TCP port would be one server for all.
+      # It cannot cache an incremental build, and a fresh checkout rebuilds the workspace crates anyway
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: /ci-cache/{{name}}/sccache
+      SCCACHE_CACHE_SIZE: 4G
+      SCCACHE_SERVER_UDS: /tmp/sccache.sock
+      CARGO_INCREMENTAL: '0'
       # standard:end rust-env
