@@ -57,7 +57,7 @@ class NewTest(RepoTest):
 
     def test_gate_checks_rustdoc_qmlformat_and_strict_qmllint(self):
         gate = (self.repo / "scripts/check/rust.sh").read_text()
-        for part in ('RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked', "qmlformat", "--unused-imports warning", "--multiline-strings warning"):
+        for part in ('RUSTDOCFLAGS="-D warnings" cargo doc "$@" --no-deps --locked', "qmlformat", "--unused-imports warning", "--multiline-strings warning"):
             self.assertIn(part, gate)
 
     def test_seeded_lint_policy(self):
@@ -71,7 +71,10 @@ class NewTest(RepoTest):
         self.assertIn("unsafe_code", (self.repo / "crates/app/src/main.rs").read_text())
 
     def test_rust_step_holds_the_target_dir_lock(self):
-        self.assertIn('run: flock "$CARGO_TARGET_DIR.lock" sh scripts/check/rust.sh', (self.repo / ".forgejo/workflows/ci.yml").read_text())
+        self.assertIn(
+            """run: flock "$CARGO_TARGET_DIR.lock" sh -c 'git ls-files -z | xargs -0 touch -- && sh scripts/check/rust.sh shared'""",
+            (self.repo / ".forgejo/workflows/ci.yml").read_text(),
+        )
 
     def test_blocks_dir_is_not_written(self):
         self.assertFalse((self.repo / "blocks").exists())
@@ -100,6 +103,18 @@ class ValuesTest(unittest.TestCase):
         for field, bad in (("name", "Demo GUI"), ("app_id", "demo"), ("description", 'say "hi"'), ("profile", "nope")):
             with self.subTest(field=field), self.assertRaises(project.StandardError):
                 project.values({**CONFIG, field: bad})
+
+    def test_frontends_are_the_profile_s(self):
+        project.values({**CONFIG, "frontends": ["kde"]})
+        for bad in (["gtk"], "kde", [1]):
+            with self.subTest(frontends=bad), self.assertRaises(project.StandardError):
+                project.values({**CONFIG, "frontends": bad})
+
+    def test_own_is_path_and_block(self):
+        project.values({**CONFIG, "own": ["AGENTS.md:stack"]})
+        for bad in (["stack"], "AGENTS.md:stack", ["AGENTS.md:"]):
+            with self.subTest(own=bad), self.assertRaises(project.StandardError):
+                project.values({**CONFIG, "own": bad})
 
     def test_unknown_template_value_fails(self):
         with self.assertRaisesRegex(project.StandardError, "nope"):
@@ -151,7 +166,7 @@ class SyncTest(RepoTest):
         path = self.repo / ".forgejo/workflows/ci.yml"
         text = path.read_text()
         text = text.replace("      - name: docs\n        run: sh scripts/check/docs.sh\n", "")
-        text = text.replace("scripts/check/rust.sh\n", "scripts/check/rust.sh\n        timeout-minutes: 30\n")
+        text = text.replace("rust.sh shared'\n", "rust.sh shared'\n        timeout-minutes: 30\n")
         path.write_text(text + "      - name: extra\n        run: true\n")
         self.assertEqual(self.sync(), ["block common-steps, rust-steps in .forgejo/workflows/ci.yml"])
         text = path.read_text()
@@ -166,6 +181,57 @@ class SyncTest(RepoTest):
         path.write_text("\n".join(lines[:b] + lines[e + 1 :]) + "\n")
         self.assertEqual(self.sync(), ["block standard in AGENTS.md"])
         self.assertIn("standard:begin standard", path.read_text())
+
+    def test_missing_seed_file_stays_missing(self):
+        shutil.rmtree(self.repo / "crates/app")
+        (self.repo / "docs/testing.md").unlink()
+        self.assertEqual(self.sync(), [])
+
+    def test_missing_file_with_blocks_is_written(self):
+        (self.repo / "AGENTS.md").unlink()
+        self.assertEqual(self.sync(), ["missing AGENTS.md"])
+
+    def configure(self, **fields):
+        project.write_config(self.repo, {**project.read_config(self.repo), **fields})
+
+    def test_owned_block_is_left_alone(self):
+        self.configure(own=["AGENTS.md:stack", "scripts/README.md:table"])
+        self.edit("AGENTS.md", "`crates/app` holds", "`crates/frontend-kde` holds")
+        path = self.repo / "scripts/README.md"
+        lines = path.read_text().splitlines()
+        b, e = project.blocks(path.read_text())["table"]
+        path.write_text("\n".join(lines[:b] + lines[e + 1 :]) + "\n")
+        self.edit("AGENTS.md", "Never commit to `dev`", "Commit anywhere")
+        self.assertEqual(self.sync(), ["block git in AGENTS.md"])
+        self.assertIn("`crates/frontend-kde` holds", (self.repo / "AGENTS.md").read_text())
+        self.assertNotIn("standard:begin table", path.read_text())
+
+    def test_owning_a_block_the_standard_does_not_ship_is_an_error(self):
+        self.configure(own=["AGENTS.md:nope"])
+        with self.assertRaisesRegex(project.StandardError, "AGENTS.md:nope"):
+            project.plan(self.repo)
+
+    def test_retired_block_is_replaced_in_place(self):
+        path = self.repo / ".forgejo/ci.Containerfile"
+        fresh = path.read_text()
+        lines = fresh.splitlines()
+        found = project.blocks(fresh)
+        old = ["# standard:begin rust-kirigami", "RUN dnf install rust qt6-qtbase-devel", "# standard:end rust-kirigami"]
+        path.write_text("\n".join(lines[: found["rust"][0]] + old + lines[found["kirigami"][1] + 1 :] + ["# the repo's own"]) + "\n")
+        self.assertEqual(self.sync(), ["block rust, kirigami, rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(path.read_text(), fresh + "# the repo's own\n")
+
+    def test_retired_block_alone_is_removed(self):
+        path = self.repo / ".forgejo/ci.Containerfile"
+        fresh = path.read_text()
+        path.write_text(fresh + "# standard:begin rust-kirigami\nRUN true\n# standard:end rust-kirigami\n")
+        self.assertEqual(self.sync(), ["block rust-kirigami in .forgejo/ci.Containerfile"])
+        self.assertEqual(path.read_text(), fresh)
+
+    def test_config_keeps_frontends_and_own(self):
+        self.configure(frontends=["kde"], own=["AGENTS.md:stack"])
+        self.assertEqual(project.read_config(self.repo), {**CONFIG, "frontends": ["kde"], "own": ["AGENTS.md:stack"]})
+        self.assertEqual(project.plan(self.repo), [])
 
     def test_unbalanced_block_is_an_error(self):
         self.edit("AGENTS.md", "<!-- standard:end git -->\n", "")
@@ -204,6 +270,75 @@ class ShellTest(RepoTest):
     def test_image_tag(self):
         result = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, "localhost/demo-gui-ci:1\n")
+
+    def fake(self, **tools):
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        log = bin_dir / "log"
+        for name in tools:
+            (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n')
+            (bin_dir / name).chmod(0o755)
+        return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}, log
+
+    def stages(self, *tags):
+        path = self.repo / ".forgejo/workflows/ci.yml"
+        text = path.read_text().replace("image: localhost/demo-gui-ci:1", f"image: localhost/demo-gui-ci-{tags[0]}")
+        path.write_text(text + "".join(f"      image: localhost/demo-gui-ci-{t}\n" for t in tags[1:]))
+
+    def test_image_builds_each_stage_then_the_box(self):
+        self.stages("base:7", "kde:7", "base:7")
+        env, log = self.fake(podman=1)
+        tag = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(tag.stdout, "localhost/demo-gui-ci:7\n")
+        subprocess.run(["sh", "scripts/ci/image.sh"], cwd=self.repo, env=env, check=True)
+        builds = [line.split(" -f ")[0] for line in log.read_text().splitlines()]
+        self.assertEqual(builds, [
+            "podman build --target base -t localhost/demo-gui-ci-base:7",
+            "podman build --target kde -t localhost/demo-gui-ci-kde:7",
+            "podman build -t localhost/demo-gui-ci:7",
+        ])
+
+    def test_image_builds_one_image_without_stages(self):
+        env, log = self.fake(podman=1)
+        subprocess.run(["sh", "scripts/ci/image.sh"], cwd=self.repo, env=env, check=True)
+        self.assertEqual(log.read_text(), "podman build -t localhost/demo-gui-ci:1 -f .forgejo/ci.Containerfile .forgejo\n")
+
+    def test_image_stages_share_one_number(self):
+        self.stages("base:7", "kde:8")
+        result = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bump them together", result.stderr)
+
+    def rust(self, *args, frontends=None):
+        if frontends is not None:
+            project.write_config(self.repo, {**CONFIG, "frontends": frontends})
+        for crate in ("frontend-kde", "frontend-headless"):
+            (self.repo / "crates" / crate).mkdir(exist_ok=True)
+            (self.repo / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "demo-gui-{crate}"\n')
+        # why: qmllint is an absolute path into the image's Qt, which the host running the tests may not have
+        shutil.rmtree(self.repo / "crates/app/qml", ignore_errors=True)
+        env, log = self.fake(cargo=1)
+        result = subprocess.run(["sh", "scripts/check/rust.sh", *args], cwd=self.repo, env=env, capture_output=True, text=True)
+        return result.returncode, log.read_text().splitlines() if log.exists() else []
+
+    def test_rust_whole_workspace(self):
+        code, calls = self.rust(frontends=["kde"])
+        self.assertEqual((code, calls[0], calls[1]), (0, "cargo fmt --all --check", "cargo clippy --workspace --all-targets --locked -- -D warnings"))
+
+    def test_rust_shared_leaves_out_the_listed_frontends(self):
+        code, calls = self.rust("shared", frontends=["kde"])
+        crates = "-p demo-gui -p demo-gui-core -p demo-gui-frontend-headless"
+        self.assertEqual((code, calls), (0, [f"cargo fmt {crates} --check", f"cargo clippy {crates} --all-targets --locked -- -D warnings",
+                                             f"cargo test {crates} --locked", f"cargo doc {crates} --no-deps --locked"]))
+
+    def test_rust_shared_without_frontends_is_the_workspace(self):
+        code, calls = self.rust("shared")
+        self.assertEqual((code, calls[0]), (0, "cargo fmt --all --check"))
+
+    def test_rust_frontend_part(self):
+        code, calls = self.rust("kde", frontends=["kde"])
+        self.assertEqual((code, calls[0]), (0, "cargo fmt -p demo-gui-frontend-kde --check"))
+        self.assertEqual(self.rust("gtk")[0], 2)
 
     def test_docs_check_passes_on_a_fresh_repo(self):
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
@@ -312,7 +447,7 @@ class ShellTest(RepoTest):
 
     def test_base_image_is_pinned_and_the_lint_tools_are_in_it(self):
         text = (self.repo / ".forgejo/ci.Containerfile").read_text()
-        self.assertRegex(text, r"(?m)^FROM \S+:45@sha256:[0-9a-f]{64}$")
+        self.assertRegex(text, r"(?m)^FROM \S+:45@sha256:[0-9a-f]{64} AS base$")
         self.assertRegex(text, r"dnf install .*ShellCheck hadolint codespell")
         self.assertRegex(text, r"sha256sum -c")  # actionlint, a binary
         self.assertRegex(text, r"--require-hashes")  # zizmor, a wheel

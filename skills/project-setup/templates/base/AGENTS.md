@@ -5,7 +5,7 @@
 - Testing: `docs/testing.md`. Every tool runs with its full standard rule set and the tree holds zero findings. Fix a finding rather than suppress it; a suppression that cannot be avoided carries a `why:` comment.
 
 <!-- standard:begin setup -->
-- Setup, once per machine: `sh scripts/dev/setup.sh` installs `tea` (pinned) and a login for this forge, enables the hooks (`scripts/hooks`), builds the image `.forgejo/ci.Containerfile` describes and creates a toolbox from it. Every build, test and check runs in that box: `sh scripts/dev/box <command>` (no command: a shell). It is the CI job's image, so what passes in the box passes in CI. Don't install the repo's tooling on the host. A new tool goes in the Containerfile, with the image tag in `.forgejo/workflows/ci.yml` bumped; the next `scripts/dev/box` rebuilds the box.
+- Setup, once per machine: `sh scripts/dev/setup.sh` installs `tea` (pinned) and a login for this forge, enables the hooks (`scripts/hooks`), builds the image `.forgejo/ci.Containerfile` describes and creates a toolbox from it. Every build, test and check runs in that box: `sh scripts/dev/box <command>` (no command: a shell). It is the CI job's image (with stages, one per frontend, the last one), so what passes in the box passes in CI. Don't install the repo's tooling on the host. A new tool goes in the Containerfile (with stages, the one that needs it), with the image tags in `.forgejo/workflows/ci.yml` bumped (they share one number); the next `scripts/dev/box` rebuilds the box.
 <!-- standard:end setup -->
 {{include:blocks/agents-stack.md}}
 <!-- standard:begin git -->

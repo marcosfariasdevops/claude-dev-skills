@@ -17,9 +17,9 @@ One standard for every repo: the same `scripts/` layout, the same dev box, the s
 | `.forgejo/ci.Containerfile`, `.forgejo/workflows/ci.yml` | repo, with standard blocks | The image and the pull request pipeline |
 | `AGENTS.md`, `README.md`, `scripts/README.md` | repo, with standard blocks | Agent rules and the workflow; the project's own lines stay its own |
 | `docs/adr/`, `docs/testing.md`, source tree | repo | Seeded once: ADR 0001 (dev box), 0002 (stack), the test guide, a buildable skeleton |
-| `.standard.toml` | repo | Profile and values; `sync` renders from it |
+| `.standard.toml` | repo | Profile and values, the frontends and the blocks the repo owns; `sync` renders from it |
 
-**Managed** means `sync` overwrites it: every file the standard ships under `scripts/` except `scripts/README.md`, and every `standard:begin <name>` ... `standard:end <name>` block in any file. Everything else is the repo's after `new`. A repo-specific script goes in `scripts/` under a name the standard does not ship.
+**Managed** means `sync` overwrites it: every file the standard ships under `scripts/` except `scripts/README.md`, and every `standard:begin <name>` ... `standard:end <name>` block in any file, except the blocks `.standard.toml` lists in `own`. Everything else is the repo's after `new`: `sync` writes a missing file back only when it is managed or has blocks, so a seeded file the repo deleted or moved (`crates/app`) stays gone. A repo-specific script goes in `scripts/` under a name the standard does not ship.
 
 Profiles: `python3 scripts/project.py profiles`. `rust-kirigami`: a Cargo workspace, `crates/core` (plain Rust, no Qt, the tests) and `crates/app` (CXX-Qt bridges, QML/Kirigami UI), clippy `all` + `pedantic` as errors, qmllint.
 
@@ -35,17 +35,27 @@ Profiles: `python3 scripts/project.py profiles`. `rust-kirigami`: a Cargo worksp
 
 - `python3 scripts/project.py check <repo>` lists each drift: `missing <path>`, `changed <path>` (a managed file), `not executable <path>`, `block <names> in <path>`. Exit 1 when there is any, 2 on a setup error.
 - To fix it, follow the repo's git rules (issue, branch, pull request), run `python3 scripts/project.py sync <repo>`, read `git diff`, run the stack's check in the box, commit `chore: sync the project-setup standard`.
+- A block whose text is the repo's (its own crates in `stack`, a script of its own in `table`) goes in `.standard.toml` as `own = ["AGENTS.md:stack", "scripts/README.md:table"]`: `check` and `sync` leave it as it is, or missing. An entry the standard does not ship is an error. An owned block stops following the standard, so when the standard changes that block, carry the change over by hand.
 - A repo with no `.standard.toml` was never set up: move the conflicting files aside, run `new`, then carry the project's content back into the seeded files by hand.
+
+## Frontends
+
+`new` writes one image and one UI crate (`crates/app`). A repo whose UI grew into toolkit frontends over toolkit-free shared crates (one `crates/frontend-<toolkit>` each; a profile's `frontends` in `profile.toml` says which it knows) lists them in `.standard.toml`, as `frontends = ["kde"]`. Then:
+
+- `rust.sh shared`, the `rust-steps` block, checks every crate but those; with no `frontends` it is the whole workspace. `rust.sh <toolkit>` checks one frontend's crate.
+- `image.sh` builds each stage `ci.yml` names as `localhost/<name>-ci-<stage>:<n>` (`--target <stage>`), then the last stage as the box's `localhost/<name>-ci:<n>`; every tag carries the same `<n>`.
+- The split itself is the repo's, outside the blocks: the Containerfile's stages (`base` holds the `base` and `rust` blocks, `FROM base AS kde` the `kirigami` block, a last `FROM kde AS box`), and a CI job per frontend in its stage's image, whose rust step takes the same lock and `touch` as `rust-steps` and runs `rust.sh <toolkit>`. Its `AGENTS.md` `stack` block names its own crates, so it goes in `own`.
 
 ## Changing the standard
 
 The standard lives here, so a change is a claude-toolkit pull request, then a rollout:
 
 1. Edit `templates/base/` (every profile) or `templates/<profile>/`. A profile file replaces base's at the same path; `blocks/<file>` are only included (`{{include:blocks/<file>}}`), and `{{value}}` takes `name`, `title`, `app_id`, `description`, `date`, `crate` (the name with `_`), `qml_uri` or `qml_path`. Managed files take no values, so they are byte-identical across repos.
+   To rename or split a block, list the old name in the profile's `retired_blocks` (`profile.toml`): `sync` removes it and puts the new blocks where it was.
 2. Add or adjust a test in `tests/test_project.py`; run `python3 -m unittest discover -s tests -t tests`.
 3. Roll out: find the repos with `ls ~/Projects/*/.standard.toml`, then per repo a branch, `sync`, the stack check in the box, a pull request. A Containerfile block change also needs the image tag bumped in that repo's `ci.yml`.
 
-A new profile is a new `templates/<profile>/` with `profile.toml` (`description`), the `blocks/` that base includes (`agents-stack.md`, `readme-stack.md`, `scripts-checks.md`, `containerfile`, `ci-env.yml`, `ci-steps.yml`), its gate in `scripts/check/`, `docs/adr/0002-stack.md`, `docs/testing.md` and the source skeleton. Prove it with `new` into a scratch repo and the gate in the box before using it on a real one.
+A new profile is a new `templates/<profile>/` with `profile.toml` (`description`; optional `frontends`, `retired_blocks`), the `blocks/` that base includes (`agents-stack.md`, `readme-stack.md`, `scripts-checks.md`, `containerfile`, `ci-env.yml`, `ci-steps.yml`), its gate in `scripts/check/`, `docs/adr/0002-stack.md`, `docs/testing.md` and the source skeleton. Prove it with `new` into a scratch repo and the gate in the box before using it on a real one.
 
 ## Gotchas
 
