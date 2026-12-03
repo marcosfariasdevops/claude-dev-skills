@@ -56,7 +56,10 @@ class NewTest(RepoTest):
         self.assertIn("qt6-qtbase-devel", (self.repo / ".forgejo/ci.Containerfile").read_text())
 
     def test_rust_step_holds_the_target_dir_lock(self):
-        self.assertIn('run: flock "$CARGO_TARGET_DIR.lock" sh scripts/check/rust.sh', (self.repo / ".forgejo/workflows/ci.yml").read_text())
+        self.assertIn(
+            """run: flock "$CARGO_TARGET_DIR.lock" sh -c 'git ls-files -z | xargs -0 touch -- && sh scripts/check/rust.sh shared'""",
+            (self.repo / ".forgejo/workflows/ci.yml").read_text(),
+        )
 
     def test_blocks_dir_is_not_written(self):
         self.assertFalse((self.repo / "blocks").exists())
@@ -148,7 +151,7 @@ class SyncTest(RepoTest):
         path = self.repo / ".forgejo/workflows/ci.yml"
         text = path.read_text()
         text = text.replace("      - name: docs\n        run: sh scripts/check/docs.sh\n", "")
-        text = text.replace("scripts/check/rust.sh\n", "scripts/check/rust.sh\n        timeout-minutes: 30\n")
+        text = text.replace("rust.sh shared'\n", "rust.sh shared'\n        timeout-minutes: 30\n")
         path.write_text(text + "      - name: extra\n        run: true\n")
         self.assertEqual(self.sync(), ["block common-steps, rust-steps in .forgejo/workflows/ci.yml"])
         text = path.read_text()
@@ -252,6 +255,75 @@ class ShellTest(RepoTest):
     def test_image_tag(self):
         result = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, "localhost/demo-gui-ci:1\n")
+
+    def fake(self, **tools):
+        bin_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        log = bin_dir / "log"
+        for name in tools:
+            (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n')
+            (bin_dir / name).chmod(0o755)
+        return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}, log
+
+    def stages(self, *tags):
+        path = self.repo / ".forgejo/workflows/ci.yml"
+        text = path.read_text().replace("image: localhost/demo-gui-ci:1", f"image: localhost/demo-gui-ci-{tags[0]}")
+        path.write_text(text + "".join(f"      image: localhost/demo-gui-ci-{t}\n" for t in tags[1:]))
+
+    def test_image_builds_each_stage_then_the_box(self):
+        self.stages("base:7", "kde:7", "base:7")
+        env, log = self.fake(podman=1)
+        tag = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(tag.stdout, "localhost/demo-gui-ci:7\n")
+        subprocess.run(["sh", "scripts/ci/image.sh"], cwd=self.repo, env=env, check=True)
+        builds = [line.split(" -f ")[0] for line in log.read_text().splitlines()]
+        self.assertEqual(builds, [
+            "podman build --target base -t localhost/demo-gui-ci-base:7",
+            "podman build --target kde -t localhost/demo-gui-ci-kde:7",
+            "podman build -t localhost/demo-gui-ci:7",
+        ])
+
+    def test_image_builds_one_image_without_stages(self):
+        env, log = self.fake(podman=1)
+        subprocess.run(["sh", "scripts/ci/image.sh"], cwd=self.repo, env=env, check=True)
+        self.assertEqual(log.read_text(), "podman build -t localhost/demo-gui-ci:1 -f .forgejo/ci.Containerfile .forgejo\n")
+
+    def test_image_stages_share_one_number(self):
+        self.stages("base:7", "kde:8")
+        result = subprocess.run(["sh", "scripts/ci/image.sh", "--tag"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bump them together", result.stderr)
+
+    def rust(self, *args, frontends=None):
+        if frontends is not None:
+            project.write_config(self.repo, {**CONFIG, "frontends": frontends})
+        for crate in ("frontend-kde", "frontend-headless"):
+            (self.repo / "crates" / crate).mkdir(exist_ok=True)
+            (self.repo / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "demo-gui-{crate}"\n')
+        # why: qmllint is an absolute path into the image's Qt, which the host running the tests may not have
+        shutil.rmtree(self.repo / "crates/app/qml", ignore_errors=True)
+        env, log = self.fake(cargo=1)
+        result = subprocess.run(["sh", "scripts/check/rust.sh", *args], cwd=self.repo, env=env, capture_output=True, text=True)
+        return result.returncode, log.read_text().splitlines() if log.exists() else []
+
+    def test_rust_whole_workspace(self):
+        code, calls = self.rust(frontends=["kde"])
+        self.assertEqual((code, calls[0], calls[1]), (0, "cargo fmt --all --check", "cargo clippy --workspace --all-targets --locked -- -D warnings"))
+
+    def test_rust_shared_leaves_out_the_listed_frontends(self):
+        code, calls = self.rust("shared", frontends=["kde"])
+        crates = "-p demo-gui -p demo-gui-core -p demo-gui-frontend-headless"
+        self.assertEqual((code, calls), (0, [f"cargo fmt {crates} --check", f"cargo clippy {crates} --all-targets --locked -- -D warnings",
+                                             f"cargo test {crates} --locked"]))
+
+    def test_rust_shared_without_frontends_is_the_workspace(self):
+        code, calls = self.rust("shared")
+        self.assertEqual((code, calls[0]), (0, "cargo fmt --all --check"))
+
+    def test_rust_frontend_part(self):
+        code, calls = self.rust("kde", frontends=["kde"])
+        self.assertEqual((code, calls[0]), (0, "cargo fmt -p demo-gui-frontend-kde --check"))
+        self.assertEqual(self.rust("gtk")[0], 2)
 
     def test_docs_check_passes_on_a_fresh_repo(self):
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
