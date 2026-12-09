@@ -1,0 +1,39 @@
+name: Bug report
+description: {{title}} does something wrong, or does not start.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. TODO(community): when the fault is an upstream's, say how to tell and link its issues; or drop this sentence. A security problem goes through [private vulnerability reporting](https://github.com/{{owner}}/{{repo}}/security/advisories/new), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what the app did instead. A screenshot helps for anything you see.
+      placeholder: |
+        1. TODO(community): a first step in this app's own words
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: {{title}} version
+      description: TODO(community): where to read the version (an About page, a package query, `git rev-parse --short HEAD` for a source checkout).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: TODO(community): an example of the system fields that matter (distro and desktop, OS and Python version)
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        TODO(community): how to get the output that shows the fault. Check it first: TODO(community): what private data it can show.
+      render: text
