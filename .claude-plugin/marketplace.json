@@ -1,0 +1,137 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-dev-skills",
+  "description": "Claude Code skills for developers: UI guideline compliance (KDE, GNOME, Material 3), Flatpak and native Linux packaging, and repository workflow.",
+  "owner": {
+    "name": "Marcos Farias",
+    "url": "https://github.com/marcosfariasdevops"
+  },
+  "plugins": [
+    {
+      "name": "kde-compliance",
+      "description": "KDE compliance for Qt/Kirigami apps: KDE HIG, QML and Kirigami conventions, ki18n and platform integration.",
+      "source": "./",
+      "strict": false,
+      "category": "design",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/kde-compliance"
+      ]
+    },
+    {
+      "name": "gnome-compliance",
+      "description": "GNOME compliance for GTK 4/libadwaita apps: GNOME HIG, libadwaita usage, accessibility and platform integration.",
+      "source": "./",
+      "strict": false,
+      "category": "design",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/gnome-compliance"
+      ]
+    },
+    {
+      "name": "m3-compliance",
+      "description": "Material 3 compliance for Compose Multiplatform UI (Android and desktop): adaptive layout, components, M3 Expressive, accessibility.",
+      "source": "./",
+      "strict": false,
+      "category": "design",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/m3-compliance"
+      ]
+    },
+    {
+      "name": "flatpak-compliance",
+      "description": "Flatpak and Flathub compliance: manifest, least-privilege finish-args and portals, desktop integration, Flathub submission.",
+      "source": "./",
+      "strict": false,
+      "category": "development",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/flatpak-compliance"
+      ]
+    },
+    {
+      "name": "linux-build-compliance",
+      "description": "Native Linux packages (.deb, .rpm, Arch) built in rootless containers: targets, speed, reproducibility, supply chain, format policy.",
+      "source": "./",
+      "strict": false,
+      "category": "development",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/linux-build-compliance"
+      ]
+    },
+    {
+      "name": "parallel-issues",
+      "description": "Work several issues at once with subagents: waves with no shared file, one worktree and pull request each, one CI watcher.",
+      "source": "./",
+      "strict": false,
+      "category": "productivity",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/parallel-issues"
+      ]
+    },
+    {
+      "name": "project-cleanup",
+      "description": "Clean up a repo after its work landed: merged branches and worktrees, done issues, stale pull requests. GitHub and Forgejo.",
+      "source": "./",
+      "strict": false,
+      "category": "productivity",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/project-cleanup"
+      ]
+    },
+    {
+      "name": "project-setup",
+      "description": "Opinionated: the author's repo standard (scripts/, a toolbox dev box, hooks, Forgejo CI, AGENTS.md, ADRs) with a rust-kirigami profile.",
+      "source": "./",
+      "strict": false,
+      "category": "productivity",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/project-setup"
+      ]
+    },
+    {
+      "name": "ui-compliance",
+      "description": "UI guideline checks: KDE (Kirigami), GNOME (libadwaita) and Material 3 (Compose Multiplatform).",
+      "source": "./",
+      "strict": false,
+      "category": "design",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/kde-compliance",
+        "./skills/gnome-compliance",
+        "./skills/m3-compliance"
+      ]
+    },
+    {
+      "name": "linux-packaging",
+      "description": "Linux packaging checks: Flatpak/Flathub and native .deb, .rpm and Arch builds.",
+      "source": "./",
+      "strict": false,
+      "category": "development",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/flatpak-compliance",
+        "./skills/linux-build-compliance"
+      ]
+    },
+    {
+      "name": "repo-workflow",
+      "description": "Repository workflow: parallel issues with subagents, cleanup after merges, and the (opinionated) project setup standard.",
+      "source": "./",
+      "strict": false,
+      "category": "productivity",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/parallel-issues",
+        "./skills/project-cleanup",
+        "./skills/project-setup"
+      ]
+    }
+  ]
+}
