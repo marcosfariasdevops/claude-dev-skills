@@ -1,5 +1,12 @@
-# standard:begin rust-kirigami
-RUN dnf install -y --setopt=install_weak_deps=False rust cargo clippy rustfmt gcc-c++ mold \
+# standard:begin rust
+RUN dnf install -y --setopt=install_weak_deps=False rust cargo clippy rustfmt gcc mold && dnf clean all
+# why: sccache, the compiler cache CI's jobs share on the runner's cache volume (RUSTC_WRAPPER in .forgejo/workflows/ci.yml): it keys
+# on the content of the sources and compiler flags, so two pull requests' runs reuse each other's crates without sharing a target dir.
+# The dev box does not use it
+RUN dnf install -y --setopt=install_weak_deps=False sccache && dnf clean all
+# standard:end rust
+# standard:begin kirigami
+RUN dnf install -y --setopt=install_weak_deps=False gcc-c++ \
       qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kirigami-devel kf6-qqc2-desktop-style mesa-dri-drivers \
  && dnf clean all
-# standard:end rust-kirigami
+# standard:end kirigami

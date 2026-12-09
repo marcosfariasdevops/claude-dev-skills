@@ -1,0 +1,37 @@
+name: ci
+
+# The gate: every skill's unit tests and the plugin marketplace's own tests, on every pull request
+# into dev or main, and again on the result of a merge.
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions: {}
+
+# why: a newer push of a pull request makes its running run's result stale
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # why: project-setup's test runs shellcheck over its templates when it is there; Ubuntu's 0.9 flags
+      # what the 0.11 of the generated projects' toolbox accepts, so CI pins the version they use
+      - name: shellcheck 0.11.0
+        run: |
+          curl -fsSLO https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  shellcheck-v0.11.0.linux.x86_64.tar.xz" | sha256sum -c -
+          tar -xJf shellcheck-v0.11.0.linux.x86_64.tar.xz
+          sudo install shellcheck-v0.11.0/shellcheck /usr/local/bin/shellcheck
+          shellcheck --version
+      - run: sh scripts/test.sh

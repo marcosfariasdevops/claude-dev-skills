@@ -1,0 +1,4 @@
+# thresholds for the cognitive_complexity and excessive_nesting lints and clippy::too_many_lines (see Cargo.toml)
+cognitive-complexity-threshold = 25
+too-many-lines-threshold = 100
+excessive-nesting-threshold = 5
