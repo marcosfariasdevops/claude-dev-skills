@@ -1,0 +1,52 @@
+name: Bug report
+description: A skill gives a wrong finding, misses one, or its script fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A rule that disagrees with its source (the KDE HIG, GNOME HIG, Material 3, Flatpak docs...) is a bug here; a question about the guideline itself goes to its authors. A security problem goes through [private vulnerability reporting](https://github.com/marcosfariasdevops/claude-dev-skills/security/advisories/new), not here.
+  - type: dropdown
+    id: skill
+    attributes:
+      label: Skill
+      options:
+        - kde-compliance
+        - gnome-compliance
+        - m3-compliance
+        - flatpak-compliance
+        - linux-build-compliance
+        - parallel-issues
+        - project-cleanup
+        - project-setup
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked Claude, what the skill did or reported, and what you expected instead. For a compliance finding, give the rule ID (`ICON-02`, say) and the code it flagged or missed.
+      placeholder: |
+        1. Asked "check this Kirigami page against the KDE HIG" on Main.qml
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you use (`git rev-parse --short HEAD` in your clone, or the plugin version `/plugin` shows) and `claude --version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Fedora 45, Python 3.14
+  - type: textarea
+    id: log
+    attributes:
+      label: Output
+      description: |
+        The script's output or the error, when a script failed. Check it first: it can show file paths and code from your project.
+      render: text
