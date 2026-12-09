@@ -109,7 +109,15 @@ def classify(facts, prs, issues, cfg, is_ancestor, now):
             # why: -d checks HEAD or the upstream, not the base; the merge is already proven above.
             delete = ["git", "branch", "-D", name]
             if wt and wt.get("main"):
-                plan.add(f"branch:{name}", "info", f"main checkout is on {name}", f"{how}; switch it to {cfg['integration'] or cfg['default']}, then delete the branch")
+                target = cfg["integration"] or cfg["default"]
+                if wt["dirty"]:
+                    plan.add(f"branch:{name}", "info", f"main checkout is on {name}", f"{how}, but it has uncommitted changes; commit or stash them, then switch it to {target}")
+                else:
+                    switch = [["git", "-C", wt["path"], "switch", target]]
+                    if f"{remote}/{target}" in facts["remote_refs"]:
+                        switch.append(["git", "-C", wt["path"], "merge", "--ff-only", f"{remote}/{target}"])
+                    plan.add(f"branch:{name}", "ask", f"switch the main checkout from {name} to {target} and delete {name}",
+                             f"{how}; the main checkout may be shared", switch + [delete])
             elif wt and wt["dirty"]:
                 plan.add(f"branch:{name}", "ask", f"remove worktree {wt['path']} and branch {name}", f"{how}, but the worktree has uncommitted changes",
                          [["git", "worktree", "remove", "--force", wt["path"]], delete])
@@ -189,7 +197,8 @@ def classify(facts, prs, issues, cfg, is_ancestor, now):
                      close_issue(kind, n, f"Done in {refs}, merged."))
         elif age_days(issue.get("updated"), now) >= stale:
             plan.add(f"issue:{n}", "info", f"issue #{n} {issue['title']}", f"no activity for {age_days(issue['updated'], now)} days")
-    return plan.actions
+    # why: fast-forwards first, so a later switch onto a base branch does not make its fetch refuse.
+    return sorted(plan.actions, key=lambda a: not a["id"].startswith("ff:"))
 
 
 def close_issue(kind, n, comment):

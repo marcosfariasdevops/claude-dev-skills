@@ -93,11 +93,25 @@ class Classify(unittest.TestCase):
         a = self.run_plan(facts([branch("feat/1-a", "s1", upstream="")], worktrees=wts), anc={("s1", "origin/dev")})
         self.assertEqual(a["branch:feat/1-a"]["level"], "ask")
 
-    def test_main_checkout_only_reported(self):
+    def test_main_checkout_switched_after_asking(self):
         wts = [{"path": "/repo", "branch": "feat/1-a", "main": True, "dirty": False}]
+        a = self.run_plan(facts([branch("feat/1-a", "s1")], worktrees=wts), anc={("s1", "origin/dev")})
+        self.assertEqual(a["branch:feat/1-a"]["level"], "ask")
+        self.assertEqual(a["branch:feat/1-a"]["commands"], [
+            ["git", "-C", "/repo", "switch", "dev"],
+            ["git", "-C", "/repo", "merge", "--ff-only", "origin/dev"],
+            ["git", "branch", "-D", "feat/1-a"]])
+
+    def test_dirty_main_checkout_only_reported(self):
+        wts = [{"path": "/repo", "branch": "feat/1-a", "main": True, "dirty": True}]
         a = self.run_plan(facts([branch("feat/1-a", "s1")], worktrees=wts), anc={("s1", "origin/dev")})
         self.assertEqual(a["branch:feat/1-a"]["level"], "info")
         self.assertEqual(a["branch:feat/1-a"]["commands"], [])
+
+    def test_fast_forwards_come_first(self):
+        acts = scan.classify(facts([branch("chore/1-a", "s1"), branch("dev", "d", behind=2)], worktrees=[]), [], [], CFG,
+                             ancestors({("s1", "origin/dev")}), NOW)
+        self.assertEqual([a["id"] for a in acts], ["ff:dev", "branch:chore/1-a"])
 
     def test_protected_branch_fast_forwarded(self):
         a = self.run_plan(facts([branch("dev", "d", behind=3), branch("master", "m", behind=1, ahead=1)], worktrees=[]))
