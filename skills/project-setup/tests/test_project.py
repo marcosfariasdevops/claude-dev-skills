@@ -123,6 +123,7 @@ class ValuesTest(unittest.TestCase):
 
     def test_frontends_are_the_profile_s(self):
         project.values({**CONFIG, "frontends": ["kde"]})
+        project.values({**CONFIG, "frontends": ["kde", "gnome"]})
         for bad in (["gtk"], "kde", [1]):
             with self.subTest(frontends=bad), self.assertRaises(project.StandardError):
                 project.values({**CONFIG, "frontends": bad})
