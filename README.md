@@ -11,6 +11,7 @@
 | `m3-compliance` | Checks Compose Multiplatform UI (Android and desktop) against Material 3, adaptive and Expressive, accessibility, desktop conventions and Compose project conventions. |
 | `flatpak-compliance` | Checks Flatpak packaging against the Flatpak and Flathub docs: the manifest, sandbox permissions (the portal or narrowest permission for each need), desktop integration and MetaInfo, toolkit and language specifics, and publishing on Flathub. |
 | `linux-build-compliance` | Checks native Linux package builds (.deb, .rpm, Arch) for target distros and images, rootless and confined Podman, build speed, reproducible builds, supply chain, each format's policy (lintian, rpmlint, namcap) and testing in a clean container. |
+| `ci-optimization` | Measures where CI spends its time from the runs it already made (GitHub Actions, Forgejo): the critical chain of jobs, slow and outlier steps, matrix skew, failing steps. Then checks the workflows against rules with official sources (GitHub Actions, Gradle, Kotlin, Cargo, Docker, ccache) and ranks the changes by time saved. |
 | `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
 | `project-cleanup` | Cleans a repo up after its work has landed: branches and worktrees of merged pull requests (squash included), local base branches, issues a merged pull request closes, and a list of what is stale. GitHub and Forgejo. |
 | `project-setup` | **Opinionated:** sets a repo up to the author's own standard (`scripts/` layout, a dev toolbox built from the CI image, Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs) with a `rust-kirigami` profile. Useful as is only if you want that standard; otherwise read it as an example. |
@@ -34,7 +35,7 @@ Every skill is a plugin of its own, under the name in the table above. Three bun
 | --- | --- |
 | `ui-compliance` | `kde-compliance`, `gnome-compliance`, `m3-compliance` |
 | `linux-packaging` | `flatpak-compliance`, `linux-build-compliance` |
-| `repo-workflow` | `parallel-issues`, `project-cleanup`, `project-setup` |
+| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup` |
 
 `/plugin marketplace update claude-dev-skills` picks up new versions.
 
@@ -59,7 +60,7 @@ cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup` and `parallel-issues` also need `git` and `gh` (or `tea` for Forgejo).
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo).
 
 ## Layout
 

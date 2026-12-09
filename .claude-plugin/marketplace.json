@@ -85,6 +85,17 @@
       ]
     },
     {
+      "name": "ci-optimization",
+      "description": "Measure where CI spends its time (GitHub Actions, Forgejo) and rank what to change: workflow graph, caches, CI images, Rust, Gradle/Kotlin, releases.",
+      "source": "./",
+      "strict": false,
+      "category": "development",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/ci-optimization"
+      ]
+    },
+    {
       "name": "project-setup",
       "description": "Opinionated: the author's repo standard (scripts/, a toolbox dev box, hooks, Forgejo CI, AGENTS.md, ADRs) with a rust-kirigami profile.",
       "source": "./",
@@ -122,12 +133,13 @@
     },
     {
       "name": "repo-workflow",
-      "description": "Repository workflow: parallel issues with subagents, cleanup after merges, and the (opinionated) project setup standard.",
+      "description": "Repository workflow: CI timing and optimisation, parallel issues with subagents, cleanup after merges, and the (opinionated) project setup standard.",
       "source": "./",
       "strict": false,
       "category": "productivity",
       "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
       "skills": [
+        "./skills/ci-optimization",
         "./skills/parallel-issues",
         "./skills/project-cleanup",
         "./skills/project-setup"
