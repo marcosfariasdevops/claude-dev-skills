@@ -50,7 +50,7 @@ Profiles: `python3 scripts/project.py profiles`. `rust-kirigami`: a Cargo worksp
 
 ## Changing the standard
 
-The standard lives here, so a change is a claude-toolkit pull request, then a rollout:
+The standard lives here, so a change is a claude-dev-skills pull request, then a rollout:
 
 1. Edit `templates/base/` (every profile) or `templates/<profile>/`. A profile file replaces base's at the same path; `blocks/<file>` are only included (`{{include:blocks/<file>}}`), and `{{value}}` takes `name`, `title`, `app_id`, `description`, `date`, `crate` (the name with `_`), `qml_uri` or `qml_path`. Managed files take no values, so they are byte-identical across repos.
    To rename or split a block, list the old name in the profile's `retired_blocks` (`profile.toml`): `sync` removes it and puts the new blocks where it was.
