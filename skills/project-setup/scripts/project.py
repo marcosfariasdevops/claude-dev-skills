@@ -164,7 +164,7 @@ def read_config(repo):
 
 
 def write_config(repo, config):
-    lines = ["# The project-setup standard (claude-toolkit, skills/project-setup): sync renders the managed files from these."]
+    lines = ["# The project-setup standard (claude-dev-skills, skills/project-setup): sync renders the managed files from these."]
     lines += [f"{field} = {json.dumps(config[field])}" for field in FIELDS]
     lines += [f"{field} = {json.dumps(config[field])}" for field in OPTIONAL if config.get(field)]
     (repo / CONFIG).write_text("\n".join(lines) + "\n")
