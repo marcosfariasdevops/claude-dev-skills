@@ -1,24 +1,79 @@
-# claude-toolkit
+# claude-dev-skills
 
-Versioned Claude Code skills and agents.
-
-- `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/` and `tests/` beside it.
-- `agents/<name>.md`: a subagent.
-- `AGENTS.md`: how to work in this repo.
-- `sh scripts/install.sh` links every skill into `~/.claude/skills/` and every agent into `~/.claude/agents/` (`CLAUDE_HOME` moves the target). Edit here; the links pick it up.
+[Claude Code](https://claude.com/claude-code) skills for developers. Each one teaches Claude a job it can then do in any project: check a UI against its platform's guidelines, review packaging, or run a repository workflow. The compliance skills keep their rules in `references/`, each with an ID and a quote from its source, and come with scripts that check the mechanical rules for Claude.
 
 ## Skills
 
-- `project-setup`: sets a repo up to one standard (scripts/ layout, a dev toolbox built from the CI image, hooks, Forgejo CI, AGENTS.md, ADRs) with a stack profile (`rust-kirigami`), and keeps it there: `check` reports drift, `sync` fixes it.
-- `parallel-issues`: works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them.
-- `kde-compliance`: checks KDE apps (Kirigami and QML) against the KDE Human Interface Guidelines, QML and Kirigami conventions, ki18n, and platform integration (desktop file, metainfo, About page, icon theme, window state).
-- `gnome-compliance`: checks GNOME apps (GTK 4 and libadwaita: `.ui`, Blueprint, CSS, code, metainfo) against the GNOME Human Interface Guidelines, libadwaita and GTK 4 usage, accessibility, and platform integration (app ID, desktop file, AppStream and Flathub quality, app icons, About dialog, gettext, window state, shortcuts dialog).
-- `flatpak-compliance`: checks Flatpak packaging against the Flatpak and Flathub docs: the manifest, sandbox permissions (and the portal or narrowest permission for each need), desktop integration and MetaInfo, toolkit and language specifics, and publishing on Flathub.
-- `linux-build-compliance`: checks native Linux package builds (.deb, .rpm, Arch) against rules for target distros and images, rootless and confined Podman, build speed, reproducible builds, security and supply chain, each format's policy (lintian, rpmlint, namcap) and testing in a clean container. Flatpak is left to its own skill.
-- `project-cleanup`: cleans a repo up after its work has landed: deletes branches and worktrees of merged pull requests (squash included) and their remote branches, fast-forwards local base branches, closes issues a merged pull request closes, and flags the rest for a decision. GitHub and Forgejo.
-- `m3-compliance`: checks Compose Multiplatform UI code against Material 3 (adaptive and Expressive), accessibility, desktop and Compose project conventions.
+| Skill | What it does |
+| --- | --- |
+| `kde-compliance` | Checks KDE apps (Kirigami and QML) against the KDE Human Interface Guidelines, QML and Kirigami conventions, ki18n, and platform integration (desktop file, metainfo, About page, icon theme, window state). |
+| `gnome-compliance` | Checks GNOME apps (GTK 4 and libadwaita: `.ui`, Blueprint, CSS, code, metainfo) against the GNOME Human Interface Guidelines, libadwaita and GTK 4 usage, accessibility, and platform integration. |
+| `m3-compliance` | Checks Compose Multiplatform UI (Android and desktop) against Material 3, adaptive and Expressive, accessibility, desktop conventions and Compose project conventions. |
+| `flatpak-compliance` | Checks Flatpak packaging against the Flatpak and Flathub docs: the manifest, sandbox permissions (the portal or narrowest permission for each need), desktop integration and MetaInfo, toolkit and language specifics, and publishing on Flathub. |
+| `linux-build-compliance` | Checks native Linux package builds (.deb, .rpm, Arch) for target distros and images, rootless and confined Podman, build speed, reproducible builds, supply chain, each format's policy (lintian, rpmlint, namcap) and testing in a clean container. |
+| `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
+| `project-cleanup` | Cleans a repo up after its work has landed: branches and worktrees of merged pull requests (squash included), local base branches, issues a merged pull request closes, and a list of what is stale. GitHub and Forgejo. |
+| `project-setup` | **Opinionated:** sets a repo up to the author's own standard (`scripts/` layout, a dev toolbox built from the CI image, Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs) with a `rust-kirigami` profile. Useful as is only if you want that standard; otherwise read it as an example. |
 
-## Workflow
+## Install
 
-Issue first, branch `<type>/<n>-<slug>` from `dev`, Conventional Commits, pull request into `dev`. `main` gets merges from `dev`.
-Tests, per skill: `cd skills/<name> && python3 -m unittest discover -s tests -t tests`.
+### Claude Code plugin marketplace
+
+Add the marketplace once, then install only the skills you want:
+
+```
+/plugin marketplace add marcosfariasdevops/claude-dev-skills
+/plugin install kde-compliance@claude-dev-skills
+```
+
+On Claude Code 2.1.275 or later one line does both: `/plugin install kde-compliance --marketplace marcosfariasdevops/claude-dev-skills`.
+
+Every skill is a plugin of its own, under the name in the table above. Three bundles install a group:
+
+| Plugin | Skills |
+| --- | --- |
+| `ui-compliance` | `kde-compliance`, `gnome-compliance`, `m3-compliance` |
+| `linux-packaging` | `flatpak-compliance`, `linux-build-compliance` |
+| `repo-workflow` | `parallel-issues`, `project-cleanup`, `project-setup` |
+
+`/plugin marketplace update claude-dev-skills` picks up new versions.
+
+### Other agents
+
+The skills follow the [Agent Skills](https://agentskills.io) layout (`skills/<name>/SKILL.md`), so the [`skills`](https://github.com/vercel-labs/skills) installer can put one into Claude Code or another agent that reads skills:
+
+```sh
+npx skills add marcosfariasdevops/claude-dev-skills --skill kde-compliance
+```
+
+### By hand
+
+Copy a skill's folder into `~/.claude/skills/` (or a project's `.claude/skills/`):
+
+```sh
+git clone https://github.com/marcosfariasdevops/claude-dev-skills.git
+cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
+```
+
+`sh scripts/install.sh` links every skill of a clone into `~/.claude/skills/` instead (`CLAUDE_HOME` moves the target), so a `git pull` updates them. It leaves alone any file that is not one of its links and says so.
+
+## Using a skill
+
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup` and `parallel-issues` also need `git` and `gh` (or `tea` for Forgejo).
+
+## Layout
+
+- `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/`, `templates/` and `tests/` beside it.
+- `.claude-plugin/marketplace.json`: the plugin marketplace; a test checks that it lists every skill.
+- `scripts/test.sh`: every test, what CI runs.
+- `AGENTS.md`: how to work in this repo, for people and agents.
+
+## Contributing and security
+
+Bugs, wrong or missing rules, and ideas go in the [issues](https://github.com/marcosfariasdevops/claude-dev-skills/issues); read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request. Security problems go through [SECURITY.md](SECURITY.md), never a public issue. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Licence and credits
+
+Code (scripts, tests, templates) is under the [GPL v3 or later](LICENSE). The skill text (`SKILL.md` and `references/`) is under [CC BY-SA 4.0](LICENSES/CC-BY-SA-4.0.txt).
+
+The compliance rules quote and summarise documentation by others: the [KDE Human Interface Guidelines](https://develop.kde.org/hig/) and KDE developer docs, the [GNOME Human Interface Guidelines](https://developer.gnome.org/hig/) and libadwaita docs, [Material Design 3](https://m3.material.io/), the [Flatpak](https://docs.flatpak.org/) and [Flathub](https://docs.flathub.org/) docs, and the Debian, Fedora and Arch packaging policies. Each rule names its source; the quoted text stays with its authors under its own licence. This project is not affiliated with or endorsed by any of them.
