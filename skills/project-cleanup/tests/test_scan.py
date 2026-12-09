@@ -57,12 +57,12 @@ class Classify(unittest.TestCase):
     def run_plan(self, f, prs=(), issues=(), anc=frozenset()):
         return by_id(scan.classify(f, list(prs), list(issues), CFG, ancestors(anc), NOW))
 
-    def test_branch_in_base_deleted_with_d(self):
+    def test_branch_in_base_deleted(self):
         a = self.run_plan(facts([branch("feat/1-a", "s1")]), anc={("s1", "origin/dev")})
         self.assertEqual(a["branch:feat/1-a"]["level"], "safe")
-        self.assertEqual(a["branch:feat/1-a"]["commands"], [["git", "branch", "-d", "feat/1-a"]])
+        self.assertEqual(a["branch:feat/1-a"]["commands"], [["git", "branch", "-D", "feat/1-a"]])
 
-    def test_squash_merged_branch_deleted_with_capital_d(self):
+    def test_squash_merged_branch_deleted(self):
         a = self.run_plan(facts([branch("feat/1-a", "s1")]), prs=[pr(2, "feat/1-a", "merged", "s1")])
         self.assertEqual(a["branch:feat/1-a"]["commands"], [["git", "branch", "-D", "feat/1-a"]])
 

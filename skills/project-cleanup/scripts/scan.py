@@ -106,7 +106,8 @@ def classify(facts, prs, issues, cfg, is_ancestor, now):
             continue
         if pr or base:
             how = f"pull request #{pr['number']} merged" if pr else f"already in {base}"
-            delete = ["git", "branch", "-d" if base else "-D", name]
+            # why: -d checks HEAD or the upstream, not the base; the merge is already proven above.
+            delete = ["git", "branch", "-D", name]
             if wt and wt.get("main"):
                 plan.add(f"branch:{name}", "info", f"main checkout is on {name}", f"{how}; switch it to {cfg['integration'] or cfg['default']}, then delete the branch")
             elif wt and wt["dirty"]:
