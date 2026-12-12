@@ -108,7 +108,7 @@
     },
     {
       "name": "codex-delegate",
-      "description": "Claude plans and reviews, Codex implements: hand bounded tasks to Codex at a model and effort picked by tier (easy, medium, hard).",
+      "description": "Claude plans and reviews, Codex implements: hand bounded tasks to Codex at a model and effort picked by tier (easy, medium, hard), held to a file scope and recorded in a ledger for comparison.",
       "source": "./",
       "strict": false,
       "category": "productivity",

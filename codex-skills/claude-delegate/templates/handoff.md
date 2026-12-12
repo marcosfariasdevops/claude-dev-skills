@@ -4,12 +4,14 @@
 <Why this unit exists, in two or three sentences. Link the issue if there is one.>
 
 ## Scope
-- Work only in: <files or directories>
-- Do not touch: <files or directories>
+- Write only in: <the run's --write paths>
+- Read besides those: <the run's --read paths>
+- Everything else in the repository is outside this unit; this run cannot read or write it. Do not look for it elsewhere.
 - Interface to keep or implement: <signatures, types, errors>
 
 ## Done when
 <The check that proves it: a test command and its expected result, a behaviour to observe, a file that must exist.>
+<With --check: "Verify with the run_check tool: it runs this unit's build and tests and returns the result. Do not run the build yourself.">
 
 ## Rules
 - Follow the repository's AGENTS.md and CLAUDE.md.
