@@ -17,4 +17,4 @@
 - Do not commit, push, merge or open a pull request: leave the changes in the working tree. Git writes and the network are blocked in this run; the orchestrator commits after review. Do not ask questions: nobody answers them in this run; when something is unclear, stop and say so in the report.
 
 ## Report
-List the files changed, the commits made, the result of the done-when check, and anything left undone or uncertain.
+List the files changed, the result of the done-when check, and anything left undone or uncertain.
