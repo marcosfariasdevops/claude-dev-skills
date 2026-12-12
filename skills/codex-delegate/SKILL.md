@@ -17,7 +17,7 @@ Claude plans, writes the handoff and reviews; Codex writes the code. Codex is th
 
 Pick the lowest tier that fits every line of the row; one doubt moves it up. A task too vague to write a done-when check for, or whose cause is still unknown, is not ready to delegate: Claude plans or diagnoses it first, or splits it.
 
-The defaults come from the benchmark readings in `references/benchmarks.md`; recheck them there when a new model ships, and add the new readings as a dated section. Model names change: `python3 scripts/delegate.py --show-tiers` prints the table in effect. Override a tier in `~/.config/codex-delegate/tiers.json` (or `$CODEX_DELEGATE_TIERS`, or `--tiers`), for example `{"hard": {"model": "<model>", "effort": "xhigh"}}`; keep every tier on an implementation model. Efforts: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. `~/.codex/models_cache.json` lists the models the account has.
+The defaults come from the benchmark readings in `references/benchmarks.md`; recheck them there when a new model ships, and add the new readings as a dated section. Model names change: `python3 scripts/delegate.py --show-tiers` prints the table in effect. Override a tier in `~/.config/codex-delegate/tiers.json` (or `$CODEX_DELEGATE_TIERS`, or `--tiers`), for example `{"hard": {"model": "<model>", "effort": "xhigh"}}`; keep every tier on an implementation model. Efforts: `low`, `medium`, `high`, `xhigh`, `max`; `ultra` (hands work on to sub-agents) and `persistent` (open-ended runs) are refused, since a delegated unit is bounded. `~/.codex/models_cache.json` lists the models the account has.
 
 ## Steps
 

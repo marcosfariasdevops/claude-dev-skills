@@ -22,7 +22,8 @@ DEFAULT_TIERS = {
     "hard": {"model": "gpt-6.2-sol", "effort": "high"},
 }
 ORDER = ["easy", "medium", "hard"]
-EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh"}
+# why: ultra hands work on to sub-agents and persistent runs open-ended; a delegated unit is bounded, so both stay out
+EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
 
 def tiers_path(explicit=None, env=None, home=None):
