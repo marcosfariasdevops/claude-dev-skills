@@ -24,7 +24,7 @@ Skills that need Claude Code itself (subagents, its plugins), in `claude-skills/
 | Skill | What it does |
 | --- | --- |
 | `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
-| `codex-delegate` | Claude plans, writes the handoff and reviews; Codex implements. Picks the Codex implementation model and reasoning effort from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it through the official Codex plugin in its own worktree, and escalates a failed unit one tier up. |
+| `codex-delegate` | Claude plans, writes the handoff and reviews; Codex implements. Picks the Codex implementation model and reasoning effort from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it with `codex exec` in its own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in a ledger in the repository, so the same task can be rerun with other settings and compared. |
 
 ## Codex skills
 
@@ -32,7 +32,7 @@ Skills for [OpenAI Codex](https://github.com/openai/codex), in `codex-skills/`. 
 
 | Skill | What it does |
 | --- | --- |
-| `claude-delegate` | The inverse of `codex-delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, and escalates a failed unit one tier up. |
+| `claude-delegate` | The inverse of `codex-delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in the same ledger as `codex-delegate`. |
 
 Copy a folder into `~/.agents/skills/`, or let `sh scripts/install.sh` link it (below).
 
@@ -80,7 +80,7 @@ cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs Node and the [Codex plugin](https://github.com/openai/codex-plugin-cc); `claude-delegate` needs Claude Code on the `PATH`.
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs the Codex CLI, and Node with the [Codex plugin](https://github.com/openai/codex-plugin-cc) for background runs; `claude-delegate` needs Claude Code on the `PATH`.
 
 ## Layout
 
