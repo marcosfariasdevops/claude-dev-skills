@@ -107,6 +107,17 @@
       ]
     },
     {
+      "name": "codex-delegate",
+      "description": "Claude plans and reviews, Codex implements: hand bounded tasks to Codex at a model and effort picked by tier (easy, medium, hard).",
+      "source": "./",
+      "strict": false,
+      "category": "productivity",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/codex-delegate"
+      ]
+    },
+    {
       "name": "ui-compliance",
       "description": "UI guideline checks: KDE (Kirigami), GNOME (libadwaita) and Material 3 (Compose Multiplatform).",
       "source": "./",
@@ -133,7 +144,7 @@
     },
     {
       "name": "repo-workflow",
-      "description": "Repository workflow: CI timing and optimisation, parallel issues with subagents, cleanup after merges, and the (opinionated) project setup standard.",
+      "description": "Repository workflow: CI timing and optimisation, parallel issues with subagents, delegation to Codex by tier, cleanup after merges, and the (opinionated) project setup standard.",
       "source": "./",
       "strict": false,
       "category": "productivity",
@@ -142,7 +153,8 @@
         "./skills/ci-optimization",
         "./skills/parallel-issues",
         "./skills/project-cleanup",
-        "./skills/project-setup"
+        "./skills/project-setup",
+        "./skills/codex-delegate"
       ]
     }
   ]

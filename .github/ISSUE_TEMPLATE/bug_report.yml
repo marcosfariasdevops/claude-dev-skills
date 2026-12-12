@@ -20,6 +20,7 @@ body:
         - parallel-issues
         - project-cleanup
         - project-setup
+        - codex-delegate
     validations:
       required: true
   - type: textarea
