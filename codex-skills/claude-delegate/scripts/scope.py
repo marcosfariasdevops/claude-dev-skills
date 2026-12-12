@@ -6,6 +6,7 @@ Shared by codex-delegate and claude-delegate; the two copies are kept identical 
 A scope is a list of write paths and a list of read paths, directories or files relative to
 the repository root. Everything tracked outside both is denied when the read block is on.
 """
+import hashlib
 import os
 import subprocess
 
@@ -182,8 +183,26 @@ def changed_paths(root):
     return sorted(set(paths))
 
 
-def guard(root, scope):
-    """Changed paths outside the write scope; empty when the unit kept to it."""
-    if not scope.write:
-        return changed_paths(root)
-    return [p for p in changed_paths(root) if not _inside(p, scope.write)]
+def _fingerprint(root, rel):
+    path = os.path.join(root, rel)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def snapshot(root):
+    """The working tree's uncommitted paths and their content, taken before a run."""
+    return {p: _fingerprint(root, p) for p in changed_paths(root)}
+
+
+def guard(root, scope, before=None):
+    """Paths the run changed outside the write scope; empty when the unit kept to it.
+
+    before (from snapshot) holds what was already uncommitted: such a path counts only
+    if the run changed it again.
+    """
+    before = before or {}
+    changed = [p for p in changed_paths(root) if p not in before or before[p] != _fingerprint(root, p)]
+    changed += [p for p in before if p not in changed and before[p] != _fingerprint(root, p)]
+    return sorted(p for p in set(changed) if not (scope.write and _inside(p, scope.write)))

@@ -107,6 +107,16 @@ class GuardTest(unittest.TestCase):
                 fh.write("x")
         self.assertEqual(scope.guard(root, scope.Scope(write=["app"])), ["core/src/Core.kt"])
 
+    def test_changes_from_before_the_run_do_not_count_unless_touched_again(self):
+        root = git_repo(FILES)
+        for rel in ("docs/guide.md", "README.md"):
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+                fh.write("dirty before")
+        before = scope.snapshot(root)
+        with open(os.path.join(root, "README.md"), "w", encoding="utf-8") as fh:
+            fh.write("touched by the run")
+        self.assertEqual(scope.guard(root, scope.Scope(write=["app"]), before), ["README.md"])
+
     def test_read_only_unit_may_change_nothing(self):
         root = git_repo(FILES)
         with open(os.path.join(root, "README.md"), "w", encoding="utf-8") as fh:
