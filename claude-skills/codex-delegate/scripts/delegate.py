@@ -195,6 +195,11 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
             return 0
         print("codex-delegate: background run, not recorded in the ledger", file=sys.stderr)
         return subprocess.call(cmd, cwd=cwd)
+    if not a.codex and not a.dry_run:
+        print("codex-delegate: codex not found on PATH; install the Codex CLI and log in, or set CODEX_BIN",
+              file=sys.stderr)
+        return 3
+    a.codex = a.codex or "codex"
     plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
     cmd = exec_command(a.codex, spec, prompt, cwd, write=write, plan=plan, check=check)
     if a.dry_run:
@@ -302,11 +307,6 @@ def main(argv=None):
         print(up or "none")
         return 0 if up else 1
     a.codex = os.environ.get("CODEX_BIN") or shutil.which("codex")
-    if not a.codex and not a.dry_run and not a.background:
-        print("codex-delegate: codex not found on PATH; install the Codex CLI and log in, or set CODEX_BIN",
-              file=sys.stderr)
-        return 3
-    a.codex = a.codex or "codex"
     cwd = os.path.abspath(a.cwd)
     try:
         root = scoping.repo_root(cwd)

@@ -198,6 +198,11 @@ def execute(a, spec, prompt, cwd, ledger_root, unit_scope, check, replay_of=None
         mode = "dontAsk"
     settings = sandbox_settings(cwd, git_common_dir(cwd), write=write, domains=a.allow_domain, plan=plan,
                                 check=bool(check))
+    if not a.claude and not a.dry_run:
+        print("claude-delegate: claude not found on PATH; install Claude Code and log in, or set CLAUDE_BIN",
+              file=sys.stderr)
+        return 3
+    a.claude = a.claude or "claude"
     record = ledger_root is not None and not a.no_ledger and not a.background and not a.dry_run
     cmd = build_command(a.claude, spec, prompt, write=write, mode=mode, background=a.background, as_json=a.json,
                         budget=a.max_budget_usd, settings=settings,
@@ -285,11 +290,6 @@ def main(argv=None):
         print(up or "none")
         return 0 if up else 1
     a.claude = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
-    if not a.claude and not a.dry_run:
-        print("claude-delegate: claude not found on PATH; install Claude Code and log in, or set CLAUDE_BIN",
-              file=sys.stderr)
-        return 3
-    a.claude = a.claude or "claude"
     cwd = os.path.abspath(a.cwd)
     try:
         root = scoping.repo_root(cwd)
