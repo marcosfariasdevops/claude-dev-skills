@@ -14,6 +14,7 @@
 | `ci-optimization` | Measures where CI spends its time from the runs it already made (GitHub Actions, Forgejo): the critical chain of jobs, slow and outlier steps, matrix skew, failing steps. Then checks the workflows against rules with official sources (GitHub Actions, Gradle, Kotlin, Cargo, Docker, ccache) and ranks the changes by time saved. A local ledger records each fix's baseline and later verifies whether it worked. |
 | `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
 | `project-cleanup` | Cleans a repo up after its work has landed: branches and worktrees of merged pull requests (squash included), local base branches, issues a merged pull request closes, and a list of what is stale. GitHub and Forgejo. |
+| `codex-delegate` | Claude plans, writes the handoff and reviews; Codex implements. Picks the Codex model and reasoning effort from the task's tier (easy, medium, hard), runs it through the official Codex plugin in its own worktree, and escalates a failed unit one tier up. |
 | `project-setup` | **Opinionated:** sets a repo up to the author's own standard (`scripts/` layout, a dev toolbox built from the CI image, Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs) with a `rust-kirigami` profile. Useful as is only if you want that standard; otherwise read it as an example. |
 
 ## Install
@@ -35,7 +36,7 @@ Every skill is a plugin of its own, under the name in the table above. Three bun
 | --- | --- |
 | `ui-compliance` | `kde-compliance`, `gnome-compliance`, `m3-compliance` |
 | `linux-packaging` | `flatpak-compliance`, `linux-build-compliance` |
-| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup` |
+| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup`, `codex-delegate` |
 
 `/plugin marketplace update claude-dev-skills` picks up new versions.
 
@@ -60,7 +61,7 @@ cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo).
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs Node and the [Codex plugin](https://github.com/openai/codex-plugin-cc).
 
 ## Layout
 
