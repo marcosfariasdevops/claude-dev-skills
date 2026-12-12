@@ -2,7 +2,7 @@
 
 Rules for Material 3 components in Compose Multiplatform (Android and desktop). Format: `FORMAT.md`.
 Source shorthands used in the URLs below are full URLs; "KDoc" pages are the Compose Material 3 API reference (`.md.txt` form), "MDC" pages are the material-components-android docs, which restate the M3 guidance.
-The first Source of a rule is the m3.material.io page (guidelines, specs or accessibility; rendered with `scripts/m3page.py`); the second Source is the Compose or MDC doc, kept for the API name. Numeric values from the androidx Material3 Kotlin source (Menu.kt etc.) are used only where the M3 site gives none, and are marked as such.
+The first Source of a rule is the m3.material.io page (guidelines, specs or accessibility; rendered with `../scripts/m3page.py`); the second Source is the Compose or MDC doc, kept for the API name. Numeric values from the androidx Material3 Kotlin source (Menu.kt etc.) are used only where the M3 site gives none, and are marked as such.
 
 ## Menus
 

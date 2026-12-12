@@ -41,4 +41,4 @@ Pull time is on every job's critical path (`Initialize containers` in `timings.p
 - Level: should
 - Source: https://docs.gradle.org/current/userguide/github-actions.html
 
-`actions/setup-java`, `gradle/actions/setup-gradle`, `astral-sh/setup-uv` (`enable-cache`), `actions/setup-node` (`cache: npm`): each restores its own store and knows its keys.
+`actions/setup-java`, `uses: gradle/actions/setup-gradle`, `astral-sh/setup-uv` (`enable-cache`), `actions/setup-node` (`cache: npm`): each restores its own store and knows its keys.

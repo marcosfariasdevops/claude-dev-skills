@@ -11,7 +11,7 @@ Also in this pull request: <grouped issues, each with its own Closes line; "none
 Likely files: <footprint from units.json>. Other agents are working in parallel on <their files>: do not edit those; if you must, say so in your report.
 
 Worktree: <path> (branch <branch>, from <integration branch>). Work only there.
-Read <AGENTS.md / CLAUDE.md / CONTRIBUTING.md> first and follow them; they win over this brief.
+Read <AGENTS.md / GEMINI.md / CLAUDE.md / CONTRIBUTING.md> first and follow them; they win over this brief.
 
 Steps:
 1. Implement with tests where the behaviour is testable. Commit per step, <commit convention>, <attribution line>.
