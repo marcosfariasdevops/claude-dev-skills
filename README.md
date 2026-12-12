@@ -24,11 +24,11 @@
 Add the marketplace once, then install only the skills you want:
 
 ```
-/plugin marketplace add marcosfariasdevops/claude-dev-skills
+/plugin marketplace add marcosfariasdevops/claude-dev-skills#main
 /plugin install kde-compliance@claude-dev-skills
 ```
 
-On Claude Code 2.1.275 or later one line does both: `/plugin install kde-compliance --marketplace marcosfariasdevops/claude-dev-skills`.
+On Claude Code 2.1.275 or later one line does both: `/plugin install kde-compliance --marketplace marcosfariasdevops/claude-dev-skills#main`. The `#main` pins the released branch; without it you get `dev`, the default branch, where work lands before a release. A marketplace added without it moves to `dev` on its next update: remove it (`/plugin marketplace remove claude-dev-skills`) and add it again with `#main`.
 
 Every skill is a plugin of its own, under the name in the table above. Three bundles install a group:
 
