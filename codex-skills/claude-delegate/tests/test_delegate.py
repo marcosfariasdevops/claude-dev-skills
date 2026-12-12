@@ -88,12 +88,47 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "2.5")
         self.assertEqual(cmd[-1], "x")
 
+    def test_settings_go_before_the_prompt(self):
+        cmd = delegate.build_command("claude", self.spec, "x", settings={"a": 1})
+        i = cmd.index("--settings")
+        self.assertEqual(json.loads(cmd[i + 1]), {"a": 1})
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertEqual(cmd[-1], "x")
+
     def test_background(self):
         cmd = delegate.build_command("claude", self.spec, "x", background=True, as_json=True)
         self.assertEqual(cmd[1], "--bg")
         self.assertNotIn("-p", cmd)
         self.assertNotIn("--permission-prompts", cmd)
         self.assertNotIn("--output-format", cmd)
+
+
+class SandboxTest(unittest.TestCase):
+    def test_write_run_matches_codex_workspace_write(self):
+        s = delegate.sandbox_settings("/wt", "/repo/.git")
+        sb = s["sandbox"]
+        self.assertTrue(sb["enabled"] and sb["failIfUnavailable"] and sb["autoAllowBashIfSandboxed"])
+        self.assertFalse(sb["allowUnsandboxedCommands"])
+        self.assertEqual(sb["network"], {"allowedDomains": [], "strictAllowlist": True})
+        self.assertEqual(sb["filesystem"]["denyWrite"], ["/repo/.git"])
+        deny = s["permissions"]["deny"]
+        for rule in ("WebFetch", "WebSearch", "Bash(git commit *)", "Bash(git push *)", "Edit(//repo/.git/**)"):
+            self.assertIn(rule, deny)
+        self.assertNotIn("Edit(//wt/**)", deny)
+
+    def test_read_only_run_denies_the_worktree_too(self):
+        s = delegate.sandbox_settings("/wt", "/repo/.git", write=False)
+        self.assertEqual(s["sandbox"]["filesystem"]["denyWrite"], ["/repo/.git", "/wt"])
+        self.assertIn("Edit(//wt/**)", s["permissions"]["deny"])
+
+    def test_outside_a_repository_and_allowed_domains(self):
+        s = delegate.sandbox_settings("/wt", None, domains=["registry.npmjs.org"])
+        self.assertEqual(s["sandbox"]["filesystem"]["denyWrite"], [])
+        self.assertEqual(s["sandbox"]["network"]["allowedDomains"], ["registry.npmjs.org"])
+
+    def test_git_common_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(delegate.git_common_dir(d))
 
 
 class MainTest(unittest.TestCase):

@@ -59,7 +59,47 @@ def escalate(tier):
     return ORDER[i + 1] if i + 1 < len(ORDER) else None
 
 
-def build_command(claude, spec, prompt, write=True, mode="auto", background=False, as_json=False, budget=None):
+def git_common_dir(cwd):
+    """The repository's shared .git directory, or None outside a repository."""
+    try:
+        out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def sandbox_settings(cwd, git_dir=None, write=True, domains=()):
+    """Settings that hold Claude to what Codex's own sandbox allows.
+
+    Codex runs a delegated unit in workspace-write: it writes the worktree and
+    temp, not $HOME or the repository's .git, and has no network. The same here:
+    Bash runs in Claude Code's sandbox, the tools that sandbox does not cover
+    (WebFetch, WebSearch, Edit and Write on .git) are denied, and git commit and
+    push are denied as rules too. The orchestrator commits after review.
+    """
+    deny_write = [git_dir] if git_dir else []
+    if not write:
+        deny_write.append(cwd)
+    deny = ["WebFetch", "WebSearch", "Bash(git commit *)", "Bash(git push *)"]
+    # why: "//" makes a permission path absolute; Edit rules cover Write too
+    deny += [f"Edit(/{p}/**)" for p in deny_write]
+    return {
+        "sandbox": {
+            "enabled": True,
+            # why: without bubblewrap the sandbox would silently not start and Bash would run unconfined
+            "failIfUnavailable": True,
+            "autoAllowBashIfSandboxed": True,
+            "allowUnsandboxedCommands": False,
+            "network": {"allowedDomains": list(domains), "strictAllowlist": True},
+            "filesystem": {"denyWrite": deny_write},
+        },
+        "permissions": {"deny": deny},
+    }
+
+
+def build_command(claude, spec, prompt, write=True, mode="auto", background=False, as_json=False, budget=None,
+                  settings=None):
     """The claude argv; the handoff goes last, as the prompt argument."""
     if write and mode not in WRITE_MODES:
         raise ValueError(f"permission mode {mode!r} is not one of {sorted(WRITE_MODES)}")
@@ -68,6 +108,9 @@ def build_command(claude, spec, prompt, write=True, mode="auto", background=Fals
     cmd.append("--bg" if background else "-p")
     cmd += ["--model", spec["model"], "--effort", spec["effort"],
             "--permission-mode", mode if write else "plan"]
+    if settings is not None:
+        # why: MCP servers run outside the sandbox and could reach the network
+        cmd += ["--strict-mcp-config", "--settings", json.dumps(settings, separators=(",", ":"))]
     if not background:
         # why: nobody answers a prompt in a delegated run; deny it instead of hanging
         cmd += ["--permission-prompts", "none"]
@@ -89,6 +132,8 @@ def main(argv=None):
     p.add_argument("--background", action="store_true", help="start a background session (claude --bg)")
     p.add_argument("--json", action="store_true", help="print the result as JSON (cost, turns, session id)")
     p.add_argument("--max-budget-usd", type=float, help="stop the run past this spend")
+    p.add_argument("--allow-domain", action="append", default=[], metavar="HOST",
+                   help="let sandboxed commands reach HOST (repeatable); none by default, as in Codex")
     p.add_argument("--tiers", help="JSON file overriding the tier table")
     p.add_argument("--dry-run", action="store_true", help="print the command, run nothing")
     p.add_argument("--show-tiers", action="store_true", help="print the tier table in effect")
@@ -120,17 +165,19 @@ def main(argv=None):
         print("claude-delegate: claude not found on PATH; install Claude Code and log in, or set CLAUDE_BIN",
               file=sys.stderr)
         return 3
+    cwd = os.path.abspath(a.cwd)
+    settings = sandbox_settings(cwd, git_common_dir(cwd), write=not a.read_only, domains=a.allow_domain)
     try:
         cmd = build_command(claude or "claude", tiers[a.tier], prompt, write=not a.read_only,
                             mode=a.permission_mode, background=a.background, as_json=a.json,
-                            budget=a.max_budget_usd)
+                            budget=a.max_budget_usd, settings=settings)
     except ValueError as e:
         print(f"claude-delegate: {e}", file=sys.stderr)
         return 2
     if a.dry_run:
         print(" ".join(cmd[:-1] + [f"<{prompt_file}>"]))
         return 0
-    return subprocess.call(cmd, cwd=os.path.abspath(a.cwd))
+    return subprocess.call(cmd, cwd=cwd)
 
 
 if __name__ == "__main__":
