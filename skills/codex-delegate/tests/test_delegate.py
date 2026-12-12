@@ -88,7 +88,7 @@ class CommandTest(unittest.TestCase):
             finally:
                 del os.environ["CODEX_COMPANION"], os.environ["CODEX_DELEGATE_TIERS"]
         self.assertEqual(code, 0)
-        self.assertIn("--model gpt-6.3-astra --effort high --write", out.getvalue())
+        self.assertIn("--model gpt-6.2-sol --effort high --write", out.getvalue())
 
     def test_next_from_top_exits_1(self):
         out = io.StringIO()

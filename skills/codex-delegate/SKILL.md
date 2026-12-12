@@ -5,7 +5,7 @@ description: Hand bounded coding tasks from Claude Code to OpenAI Codex through 
 
 # codex-delegate
 
-Claude plans, writes the handoff and reviews; Codex writes the code. Paths below are relative to this skill's directory. Needs the Codex plugin for Claude Code (`openai/codex-plugin-cc`, checked with `/codex:setup`), Python 3 and Node.
+Claude plans, writes the handoff and reviews; Codex writes the code. Codex is the implementer only: reasoning, design and diagnosis stay with Claude, so no tier uses Codex's top reasoning model, and a hard task reaches Codex as an implementation plan, not as an open question. Paths below are relative to this skill's directory. Needs the Codex plugin for Claude Code (`openai/codex-plugin-cc`, checked with `/codex:setup`), Python 3 and Node.
 
 ## Tiers
 
@@ -13,11 +13,11 @@ Claude plans, writes the handoff and reviews; Codex writes the code. Paths below
 | --- | --- | --- |
 | `easy` | Mechanical, one or two files, the change is spelled out: rename, typo, string, format, a constant, a small fix with its line known. | `gpt-6-luna`, `low` |
 | `medium` | One module, the behaviour and interface are given, tests exist or are named: a feature slice, a bug with a known cause, a refactor inside a module. | `gpt-6.2-sol`, `medium` |
-| `hard` | Several modules, an unknown cause, concurrency, data migration, security, a public API, or a task where a wrong guess is costly to undo. | `gpt-6.3-astra`, `high` |
+| `hard` | Several modules, concurrency, data migration, security, a public API, or a change where a wrong step is costly to undo, with its design and cause already settled by Claude. | `gpt-6.2-sol`, `high` |
 
-Pick the lowest tier that fits every line of the row; one doubt moves it up. A task too vague to write a done-when check for is not ready to delegate: plan it first, or split it.
+Pick the lowest tier that fits every line of the row; one doubt moves it up. A task too vague to write a done-when check for, or whose cause is still unknown, is not ready to delegate: Claude plans or diagnoses it first, or splits it.
 
-Model names change: `python3 scripts/delegate.py --show-tiers` prints the table in effect. Override a tier in `~/.config/codex-delegate/tiers.json` (or `$CODEX_DELEGATE_TIERS`, or `--tiers`), for example `{"hard": {"model": "<model>", "effort": "xhigh"}}`. Efforts: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. `~/.codex/models_cache.json` lists the models the account has.
+Model names change: `python3 scripts/delegate.py --show-tiers` prints the table in effect. Override a tier in `~/.config/codex-delegate/tiers.json` (or `$CODEX_DELEGATE_TIERS`, or `--tiers`), for example `{"hard": {"model": "<model>", "effort": "xhigh"}}`; keep every tier on an implementation model. Efforts: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. `~/.codex/models_cache.json` lists the models the account has.
 
 ## Steps
 

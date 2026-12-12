@@ -18,7 +18,8 @@ import sys
 DEFAULT_TIERS = {
     "easy": {"model": "gpt-6-luna", "effort": "low"},
     "medium": {"model": "gpt-6.2-sol", "effort": "medium"},
-    "hard": {"model": "gpt-6.3-astra", "effort": "high"},
+    # why: Codex only implements; reasoning and design stay with Claude, so no tier uses the top reasoning model
+    "hard": {"model": "gpt-6.2-sol", "effort": "high"},
 }
 ORDER = ["easy", "medium", "hard"]
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh"}
