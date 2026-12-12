@@ -16,13 +16,14 @@ import subprocess
 import sys
 
 DEFAULT_TIERS = {
-    "easy": {"model": "gpt-6-luna", "effort": "low"},
+    "easy": {"model": "gpt-6.2-sol", "effort": "low"},
     "medium": {"model": "gpt-6.2-sol", "effort": "medium"},
     # why: Codex only implements; reasoning and design stay with Claude, so no tier uses the top reasoning model
     "hard": {"model": "gpt-6.2-sol", "effort": "high"},
 }
 ORDER = ["easy", "medium", "hard"]
-EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh"}
+# why: ultra hands work on to sub-agents and persistent runs open-ended; a delegated unit is bounded, so both stay out
+EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
 
 def tiers_path(explicit=None, env=None, home=None):

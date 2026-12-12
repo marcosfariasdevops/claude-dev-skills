@@ -26,7 +26,8 @@ class TiersTest(unittest.TestCase):
         self.assertEqual(tiers["hard"], delegate.DEFAULT_TIERS["hard"])
 
     def test_rejects_unknown_tier_and_bad_effort(self):
-        for bad in ({"huge": {"model": "x"}}, {"hard": {"effort": "ultra"}}):
+        for bad in ({"huge": {"model": "x"}}, {"hard": {"effort": "ultra"}},
+                    {"hard": {"effort": "persistent"}}, {"easy": {"effort": "minimal"}}):
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
                 json.dump(bad, fh)
             try:
@@ -34,6 +35,14 @@ class TiersTest(unittest.TestCase):
                     delegate.load_tiers(fh.name)
             finally:
                 os.unlink(fh.name)
+
+    def test_accepts_max_effort(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"hard": {"effort": "max"}}, fh)
+        try:
+            self.assertEqual(delegate.load_tiers(fh.name)["hard"]["effort"], "max")
+        finally:
+            os.unlink(fh.name)
 
     def test_path_precedence(self):
         self.assertEqual(delegate.tiers_path("a.json", {"CODEX_DELEGATE_TIERS": "b.json"}), "a.json")
