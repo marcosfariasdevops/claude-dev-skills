@@ -14,8 +14,7 @@
 ## Rules
 - Follow the repository's AGENTS.md.
 - <Rules from CLAUDE.md or the user's instructions that Codex would not see.>
-- Commit each step with a Conventional Commits header; end each message with the trailer the repo asks for, naming your own model: <trailer>.
-- Do not push, merge or open a pull request.
+- Do not commit, push, merge or open a pull request: leave the changes in the working tree. Your sandbox keeps the repository's .git read-only; Claude commits after review.
 
 ## Report
-List the files changed, the commits made, the result of the done-when check, and anything left undone or uncertain.
+List the files changed, the result of the done-when check, and anything left undone or uncertain.

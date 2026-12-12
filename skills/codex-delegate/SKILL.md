@@ -27,7 +27,7 @@ The defaults come from the benchmark readings in `references/benchmarks.md`; rec
 
 3. **Give each unit a worktree.** A unit that edits files runs in its own worktree on its own branch, made the way the repo's rules say, so parallel units and the user's checkout stay apart. Read-only units (diagnosis, research) can share one. Done when each writing unit has a path.
 
-4. **Write the handoff.** Copy `templates/handoff.md` to the scratchpad and fill it in: goal, files, interface, done-when check, rules, what to report. Name the commit trailer the repo asks for with the Codex model's own name. Done when someone with no access to this conversation could do the unit from the file alone.
+4. **Write the handoff.** Copy `templates/handoff.md` to the scratchpad and fill it in: goal, files, interface, done-when check, rules, what to report. Done when someone with no access to this conversation could do the unit from the file alone.
 
 5. **Run.**
 
@@ -35,13 +35,13 @@ The defaults come from the benchmark readings in `references/benchmarks.md`; rec
    python3 scripts/delegate.py <easy|medium|hard> --prompt-file <scratchpad>/<unit>.md --cwd <worktree> [--read-only] [--background] [--dry-run]
    ```
 
-   Writes are allowed unless `--read-only`. A unit likely to run over two minutes goes `--background`; tell the user what runs and follow it with `/codex:status` and `/codex:result`. Independent units can run at once, one worktree each. Done when every run finished or was cancelled (`/codex:cancel`).
+   Writes are allowed unless `--read-only`. Codex runs in its `workspace-write` sandbox: it writes the worktree and temp, has no network, and cannot write the repository's `.git`, so it cannot commit; it leaves its changes uncommitted. A unit likely to run over two minutes goes `--background`; tell the user what runs and follow it with `/codex:status` and `/codex:result`. Independent units can run at once, one worktree each. Done when every run finished or was cancelled (`/codex:cancel`).
 
-6. **Review.** Read the diff in the worktree against the done-when check and the repo's rules; run the checks the repo allows locally. Codex's report is a claim, the diff and the check are the evidence. Done when each unit is accepted or has a named failure.
+6. **Review.** Read the uncommitted diff in the worktree (`git diff`, `git status` for new files) against the done-when check and the repo's rules; run the checks the repo allows locally. Codex's report is a claim, the diff and the check are the evidence. Done when each unit is accepted or has a named failure.
 
 7. **Escalate or fix.** A failed unit with a small, clear fix: Claude fixes it, or resumes the thread (`/codex:rescue --resume <fix>`). A unit that failed on understanding: rerun it fresh one tier up (`python3 scripts/delegate.py --next <tier>`) with the failure added to the handoff. Escalate once per tier; a `hard` unit that fails goes back to Claude. Done when every unit is accepted.
 
-8. **Land and report.** Commit and open pull requests as the repo's rules say. Tell the user, per unit, the tier and model that did it, any escalation, and what still needs a person.
+8. **Land and report.** Commit each accepted unit as the repo's rules say, with the trailer it asks for naming the Codex model that wrote the code. Open pull requests as the rules say. Tell the user, per unit, the tier and model that did it, any escalation, and what still needs a person.
 
 ## Rules
 
