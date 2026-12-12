@@ -17,6 +17,16 @@
 | `codex-delegate` | Claude plans, writes the handoff and reviews; Codex implements. Picks the Codex implementation model and reasoning effort from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it through the official Codex plugin in its own worktree, and escalates a failed unit one tier up. |
 | `project-setup` | **Opinionated:** sets a repo up to the author's own standard (`scripts/` layout, a dev toolbox built from the CI image, Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs) with a `rust-kirigami` profile. Useful as is only if you want that standard; otherwise read it as an example. |
 
+## Codex skills
+
+Skills for [OpenAI Codex](https://github.com/openai/codex), in `codex-skills/`. They are not in the Claude Code marketplace.
+
+| Skill | What it does |
+| --- | --- |
+| `claude-delegate` | The inverse of `codex-delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, and escalates a failed unit one tier up. |
+
+Copy a folder into `~/.codex/skills/`, or let `sh scripts/install.sh` link it (below).
+
 ## Install
 
 ### Claude Code plugin marketplace
@@ -57,15 +67,16 @@ git clone https://github.com/marcosfariasdevops/claude-dev-skills.git
 cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 ```
 
-`sh scripts/install.sh` links every skill of a clone into `~/.claude/skills/` instead (`CLAUDE_HOME` moves the target), so a `git pull` updates them. It leaves alone any file that is not one of its links and says so.
+`sh scripts/install.sh` links every skill of a clone into `~/.claude/skills/` instead (`CLAUDE_HOME` moves the target), and every Codex skill into `~/.codex/skills/` (`CODEX_HOME`), so a `git pull` updates them. It leaves alone any file that is not one of its links and says so.
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs Node and the [Codex plugin](https://github.com/openai/codex-plugin-cc).
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs Node and the [Codex plugin](https://github.com/openai/codex-plugin-cc); `claude-delegate` needs Claude Code on the `PATH`.
 
 ## Layout
 
 - `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/`, `templates/` and `tests/` beside it.
+- `codex-skills/<name>/SKILL.md`: a skill for Codex, laid out the same way.
 - `.claude-plugin/marketplace.json`: the plugin marketplace; a test checks that it lists every skill.
 - `scripts/test.sh`: every test, what CI runs.
 - `AGENTS.md`: how to work in this repo, for people and agents.
