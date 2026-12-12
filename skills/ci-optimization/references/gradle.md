@@ -10,7 +10,7 @@ Prefix `GRADLE-`. The settings in Gradle's own performance guide, and what they 
 
 `gradle.properties`: `org.gradle.caching=true`, `org.gradle.parallel=true`, `org.gradle.configuration-cache=true`. Profile first (`--scan` or `--profile`) to see whether configuration, dependency resolution or a task dominates.
 
-### GRADLE-02: Use `gradle/actions/setup-gradle`, with pull requests reading the cache only.
+### GRADLE-02: Use `uses: gradle/actions/setup-gradle`, with pull requests reading the cache only.
 
 - Applies: gradle, github
 - Level: must
