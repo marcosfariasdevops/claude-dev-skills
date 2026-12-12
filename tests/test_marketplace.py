@@ -1,4 +1,4 @@
-"""The plugin marketplace lists every skill on its own, and every path it names exists."""
+"""The plugin marketplace lists every Claude Code skill on its own, no Codex skill, and every path it names exists."""
 
 import json
 import unittest
@@ -18,11 +18,16 @@ class Marketplace(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
     def test_every_skill_has_a_plugin_of_its_own(self):
-        skills = sorted(d.name for d in (ROOT / "skills").iterdir() if (d / "SKILL.md").is_file())
         own = {p["name"]: p["skills"] for p in self.plugins}
-        for name in skills:
-            with self.subTest(skill=name):
-                self.assertEqual(own.get(name), [f"./skills/{name}"])
+        for folder in ("skills", "claude-skills"):
+            for d in sorted((ROOT / folder).iterdir()):
+                if (d / "SKILL.md").is_file():
+                    with self.subTest(skill=d.name):
+                        self.assertEqual(own.get(d.name), [f"./{folder}/{d.name}"])
+
+    def test_no_codex_skill_is_listed(self):
+        listed = [path for p in self.plugins for path in p["skills"]]
+        self.assertFalse([path for path in listed if path.startswith("./codex-skills/")])
 
     def test_every_listed_skill_exists(self):
         for p in self.plugins:
