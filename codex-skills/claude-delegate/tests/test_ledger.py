@@ -78,6 +78,23 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("0.123", buf.getvalue())
         self.assertIn("pass", buf.getvalue())
 
+    def test_worktree_gets_local_files_and_setup(self):
+        with open(os.path.join(self.root, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write("local.properties\nbuild/\n")
+        subprocess.run(["git", "-C", self.root, "add", ".gitignore"], check=True)
+        subprocess.run(["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "g"],
+                       check=True)
+        with open(os.path.join(self.root, "local.properties"), "w", encoding="utf-8") as fh:
+            fh.write("sdk.dir=/sdk")
+        os.makedirs(os.path.join(self.root, "build"))
+        with ledger.worktree_at(self.root, ledger.head(self.root), setup="touch ready") as path:
+            self.assertTrue(os.path.isfile(os.path.join(path, "local.properties")))
+            self.assertTrue(os.path.isfile(os.path.join(path, "ready")))
+            self.assertFalse(os.path.exists(os.path.join(path, "build")))
+        with self.assertRaisesRegex(ValueError, "setup failed"):
+            with ledger.worktree_at(self.root, ledger.head(self.root), setup="false"):
+                pass
+
     def test_worktree_at_base_is_removed(self):
         with ledger.worktree_at(self.root, ledger.head(self.root)) as path:
             self.assertTrue(os.path.isfile(os.path.join(path, "a.txt")))

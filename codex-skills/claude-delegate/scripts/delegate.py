@@ -263,6 +263,7 @@ def main(argv=None):
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
     p.add_argument("--replay", metavar="ID", help="run a ledger entry's handoff again at its base commit")
+    p.add_argument("--setup", metavar="CMD", help="with --replay: prepare the fresh worktree first (e.g. npm ci)")
     p.add_argument("--model", help="override the tier's model")
     p.add_argument("--effort", choices=sorted(EFFORTS), help="override the tier's effort")
     p.add_argument("--tiers", help="JSON file overriding the tier table")
@@ -336,7 +337,7 @@ def replay(a, tiers, root):
     check = a.check or entry.get("check")
     if not entry.get("base"):
         raise ValueError(f"entry {a.replay} has no base commit to replay from")
-    with ledger.worktree_at(root, entry["base"]) as tree:
+    with ledger.worktree_at(root, entry["base"], setup=a.setup) as tree:
         return execute(a, spec, prompt, tree, root, unit_scope or None, check, replay_of=entry["id"])
 
 

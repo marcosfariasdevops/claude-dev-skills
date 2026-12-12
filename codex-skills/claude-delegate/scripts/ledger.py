@@ -108,13 +108,27 @@ def same_task(root, ref, env=None):
     return [e for e in all_entries if e.get("handoff") and e["handoff"].startswith(prefix)]
 
 
+def local_files(root):
+    """Ignored files at the top level (local.properties, .env.local): a fresh worktree lacks them."""
+    out = subprocess.run(["git", "-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"],
+                         capture_output=True, text=True)
+    return [f for f in out.stdout.splitlines() if "/" not in f and os.path.isfile(os.path.join(root, f))]
+
+
 @contextlib.contextmanager
-def worktree_at(root, base):
-    """A temporary detached worktree at base, removed afterwards."""
+def worktree_at(root, base, setup=None):
+    """A temporary detached worktree at base, with the top-level local files copied, removed afterwards.
+
+    setup (a shell command, for example `npm ci`) runs in it first, so the check can run there.
+    """
     path = tempfile.mkdtemp(prefix="delegate-replay-")
     os.rmdir(path)
     subprocess.run(["git", "-C", root, "worktree", "add", "-q", "--detach", path, base], check=True)
     try:
+        for name in local_files(root):
+            shutil.copy2(os.path.join(root, name), os.path.join(path, name))
+        if setup and subprocess.run(setup, shell=True, cwd=path).returncode != 0:
+            raise ValueError(f"replay setup failed: {setup}")
         yield path
     finally:
         subprocess.run(["git", "-C", root, "worktree", "remove", "--force", path], capture_output=True)
