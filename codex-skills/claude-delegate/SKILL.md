@@ -5,7 +5,21 @@ description: Hand bounded coding tasks from OpenAI Codex to Claude Code through 
 
 # claude-delegate
 
-Codex plans, writes the handoff and reviews; Claude Code writes the code. Claude is the implementer only: reasoning, design and diagnosis stay with Codex, so no tier uses Claude's top reasoning model, and a hard task reaches Claude as an implementation plan, not as an open question. Paths below are relative to this skill's directory. Needs Claude Code (`claude` on `PATH`, logged in) and Python 3. `claude` reaches the network and writes in the worktree, so run it outside Codex's sandbox (approve the escalation when Codex asks).
+Codex plans, writes the handoff and reviews; Claude Code writes the code. Claude is the implementer only: reasoning, design and diagnosis stay with Codex, so no tier uses Claude's top reasoning model, and a hard task reaches Claude as an implementation plan, not as an open question. Paths below are relative to this skill's directory. Needs Claude Code (`claude` on `PATH`, logged in), Python 3, and `bubblewrap` and `socat` for Claude Code's sandbox on Linux.
+
+## Sandbox
+
+`claude` needs the network to reach its API and writes its session under `~/.claude/`, so it cannot run inside Codex's sandbox: approve the escalation when Codex asks. Out there, the script holds Claude to what Codex's own `workspace-write` sandbox allows a delegated unit, through Claude Code's sandbox and permission rules (`--settings`, `--strict-mcp-config`):
+
+| | Codex `workspace-write` | Claude, as run here |
+| --- | --- | --- |
+| Write the worktree and temp | yes | yes |
+| Write `$HOME` or the repository's `.git` (so no commit) | no | no (`filesystem.denyWrite`, `Edit` deny rule) |
+| Network from commands | no | no (`network.allowedDomains` empty, `strictAllowlist`) |
+| Network from tools | none | `WebFetch`, `WebSearch` and MCP servers off |
+| Retry outside the sandbox | no | no (`allowUnsandboxedCommands: false`) |
+
+`git commit` and `git push` are also deny rules. `failIfUnavailable` stops the run if the sandbox cannot start, rather than run Bash unconfined. A unit that must fetch dependencies gets a host with `--allow-domain <host>`; a `--read-only` unit cannot write the worktree either. Claude leaves its changes uncommitted; Codex commits them after review.
 
 ## Tiers
 
@@ -27,21 +41,21 @@ The defaults come from the benchmark readings in `references/benchmarks.md`; rec
 
 3. **Give each unit a worktree.** A unit that edits files runs in its own worktree on its own branch, made the way the repo's rules say, so parallel units and the user's checkout stay apart. Read-only units (diagnosis, research) can share one. Done when each writing unit has a path.
 
-4. **Write the handoff.** Copy `templates/handoff.md` to a temporary directory and fill it in: goal, files, interface, done-when check, rules, what to report. Name the commit trailer the repo asks for with the Claude model's own name. The run is unattended, so the handoff must answer every question Claude could ask. Done when someone with no access to this conversation could do the unit from the file alone.
+4. **Write the handoff.** Copy `templates/handoff.md` to a temporary directory and fill it in: goal, files, interface, done-when check, rules, what to report. The run is unattended, so the handoff must answer every question Claude could ask. Done when someone with no access to this conversation could do the unit from the file alone.
 
 5. **Run.**
 
    ```sh
-   python3 scripts/delegate.py <easy|medium|hard> --prompt-file <tmp>/<unit>.md --cwd <worktree> [--read-only] [--json] [--max-budget-usd <n>] [--background] [--dry-run]
+   python3 scripts/delegate.py <easy|medium|hard> --prompt-file <tmp>/<unit>.md --cwd <worktree> [--read-only] [--allow-domain <host>] [--json] [--max-budget-usd <n>] [--background] [--dry-run]
    ```
 
    This runs `claude -p` with the tier's `--model` and `--effort`. Writes run in permission mode `auto` (`--permission-mode acceptEdits` or `dontAsk` instead); `--read-only` runs in `plan` mode. Any action that would prompt is denied (`--permission-prompts none`), so a run never waits on a person; `bypassPermissions` is refused. `--json` prints the result with its cost and session id; `--max-budget-usd` stops a run past that spend. A unit likely to run over two minutes goes `--background` (`claude --bg`): tell the user what runs, follow it with `claude agents` and `claude logs <id>`, stop it with `claude stop <id>`. Independent units can run at once, one worktree each. Done when every run finished or was stopped.
 
-6. **Review.** Read the diff in the worktree against the done-when check and the repo's rules; run the checks the repo allows locally. Claude's report is a claim, the diff and the check are the evidence. Done when each unit is accepted or has a named failure.
+6. **Review.** Read the uncommitted diff in the worktree (`git diff`, `git status` for new files) against the done-when check and the repo's rules; run the checks the repo allows locally. Claude's report is a claim, the diff and the check are the evidence. Done when each unit is accepted or has a named failure.
 
 7. **Escalate or fix.** A failed unit with a small, clear fix: Codex fixes it, or resumes the session (`claude -p --resume <session-id> "<fix>"` in the worktree, the id from `--json`). A unit that failed on understanding: rerun it fresh one tier up (`python3 scripts/delegate.py --next <tier>`) with the failure added to the handoff. Escalate once per tier; a `hard` unit that fails goes back to Codex. Done when every unit is accepted.
 
-8. **Land and report.** Commit and open pull requests as the repo's rules say. Tell the user, per unit, the tier and model that did it, any escalation, the cost `--json` reported, and what still needs a person.
+8. **Land and report.** Commit each accepted unit as the repo's rules say, with the trailer it asks for naming the Claude model that wrote the code; Codex's sandbox keeps `.git` read-only, so the commit needs an escalation too. Open pull requests as the rules say. Tell the user, per unit, the tier and model that did it, any escalation, the cost `--json` reported, and what still needs a person.
 
 ## Rules
 
