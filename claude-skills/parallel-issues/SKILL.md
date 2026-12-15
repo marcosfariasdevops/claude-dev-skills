@@ -11,7 +11,7 @@ The costs this skill avoids, in order: CI rounds spent on code that does not com
 
 ## Steps
 
-1. **Read the repo's rules.** Read `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` where they exist, and the user's global instructions. Write a short repo card in the scratchpad (`card.md`) with:
+1. **Read the repo's rules.** Read `AGENTS.md`, `GEMINI.md`, `CLAUDE.md` and `CONTRIBUTING.md` where they exist, and the user's global instructions. Write a short repo card in the scratchpad (`card.md`) with:
    - the forge CLI (`gh`, `tea`, `glab`) and how an issue, a pull request and a title edit are made;
    - branch naming, the integration branch, worktree location, files to copy into a worktree (`local.properties`, `.env.example`...);
    - the gate: CI, a local command, or both; how many CI jobs run at once; how a pull request keeps CI off unfinished work (a `WIP:` title, a draft, nothing);
@@ -44,7 +44,7 @@ The costs this skill avoids, in order: CI rounds spent on code that does not com
    - start one agent with the brief in `references/brief.md`, filled from the card, the issue and the user's answers.
    Start them in one message so they run in parallel. Tell the user what runs, and when you will report. Done when every agent of the wave has started.
 
-7. **Watch, do not poll per agent.** When an agent reports its pull request ready, add it to one watcher, run in the background under a Monitor:
+7. **Watch, do not poll per agent.** When an agent reports its pull request ready, add it to one watcher running in the background (in Claude Code, under a Monitor):
 
    ```sh
    python3 scripts/watch.py <pr> [<pr> ...] [--interval 60] [--remote origin] [--settled | --once]

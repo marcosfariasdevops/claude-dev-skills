@@ -1,8 +1,10 @@
 # claude-dev-skills
 
-[Claude Code](https://claude.com/claude-code) skills for developers. Each one teaches Claude a job it can then do in any project: check a UI against its platform's guidelines, review packaging, or run a repository workflow. The compliance skills keep their rules in `references/`, each with an ID and a quote from its source, and come with scripts that check the mechanical rules for Claude.
+Agent skills for developers, for [Claude Code](https://claude.com/claude-code), [OpenAI Codex](https://github.com/openai/codex) and other agents that read [Agent Skills](https://agentskills.io). Each one teaches the agent a job it can then do in any project: check a UI against its platform's guidelines, review packaging, or run a repository workflow. The compliance skills keep their rules in `references/`, each with an ID and a quote from its source, and come with scripts that check the mechanical rules for the agent.
 
 ## Skills
+
+These work in any agent, in `skills/`.
 
 | Skill | What it does |
 | --- | --- |
@@ -11,9 +13,28 @@
 | `m3-compliance` | Checks Compose Multiplatform UI (Android and desktop) against Material 3, adaptive and Expressive, accessibility, desktop conventions and Compose project conventions. |
 | `flatpak-compliance` | Checks Flatpak packaging against the Flatpak and Flathub docs: the manifest, sandbox permissions (the portal or narrowest permission for each need), desktop integration and MetaInfo, toolkit and language specifics, and publishing on Flathub. |
 | `linux-build-compliance` | Checks native Linux package builds (.deb, .rpm, Arch) for target distros and images, rootless and confined Podman, build speed, reproducible builds, supply chain, each format's policy (lintian, rpmlint, namcap) and testing in a clean container. |
-| `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
+| `ci-optimization` | Measures where CI spends its time from the runs it already made (GitHub Actions, Forgejo): the critical chain of jobs, slow and outlier steps, matrix skew, failing steps. Then checks the workflows against rules with official sources (GitHub Actions, Gradle, Kotlin, Cargo, Docker, ccache) and ranks the changes by time saved. A ledger committed in the repository records each fix's baseline and later verifies whether it worked. |
 | `project-cleanup` | Cleans a repo up after its work has landed: branches and worktrees of merged pull requests (squash included), local base branches, issues a merged pull request closes, and a list of what is stale. GitHub and Forgejo. |
 | `project-setup` | **Opinionated:** sets a repo up to the author's own standard (`scripts/` layout, a dev toolbox built from the CI image, Conventional Commits hooks, Forgejo CI, AGENTS.md, ADRs) with a `rust-kirigami` profile. Useful as is only if you want that standard; otherwise read it as an example. |
+
+## Claude Code skills
+
+Skills that need Claude Code itself (subagents, its plugins), in `claude-skills/`.
+
+| Skill | What it does |
+| --- | --- |
+| `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
+| `delegate` | `/delegate`: Claude plans, writes the handoff and reviews; an engine implements, `opencode` (the free models of the OpenCode account, the default) or `codex` (`--engine codex`). Picks the model from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it in its own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in a ledger in the repository, so the same task can be rerun with other settings and compared. |
+
+## Codex skills
+
+Skills for [OpenAI Codex](https://github.com/openai/codex), in `codex-skills/`. They are not in the Claude Code marketplace.
+
+| Skill | What it does |
+| --- | --- |
+| `claude-delegate` | The inverse of `delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in the same ledger as `delegate`. |
+
+Copy a folder into `~/.agents/skills/`, or let `sh scripts/install.sh` link it (below).
 
 ## Install
 
@@ -22,19 +43,19 @@
 Add the marketplace once, then install only the skills you want:
 
 ```
-/plugin marketplace add marcosfariasdevops/claude-dev-skills
+/plugin marketplace add marcosfariasdevops/claude-dev-skills#main
 /plugin install kde-compliance@claude-dev-skills
 ```
 
-On Claude Code 2.1.275 or later one line does both: `/plugin install kde-compliance --marketplace marcosfariasdevops/claude-dev-skills`.
+On Claude Code 2.1.275 or later one line does both: `/plugin install kde-compliance --marketplace marcosfariasdevops/claude-dev-skills#main`. The `#main` pins the released branch; without it you get `dev`, the default branch, where work lands before a release. A marketplace added without it moves to `dev` on its next update: remove it (`/plugin marketplace remove claude-dev-skills`) and add it again with `#main`.
 
-Every skill is a plugin of its own, under the name in the table above. Three bundles install a group:
+Every skill in `skills/` and `claude-skills/` is a plugin of its own, under the name in the tables above. Three bundles install a group:
 
 | Plugin | Skills |
 | --- | --- |
 | `ui-compliance` | `kde-compliance`, `gnome-compliance`, `m3-compliance` |
 | `linux-packaging` | `flatpak-compliance`, `linux-build-compliance` |
-| `repo-workflow` | `parallel-issues`, `project-cleanup`, `project-setup` |
+| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup`, `delegate` |
 
 `/plugin marketplace update claude-dev-skills` picks up new versions.
 
@@ -48,23 +69,25 @@ npx skills add marcosfariasdevops/claude-dev-skills --skill kde-compliance
 
 ### By hand
 
-Copy a skill's folder into `~/.claude/skills/` (or a project's `.claude/skills/`):
+Copy a skill's folder into `~/.claude/skills/` for Claude Code, or `~/.agents/skills/` for Codex and other agents (or a project's `.claude/skills/` or `.agents/skills/`):
 
 ```sh
 git clone https://github.com/marcosfariasdevops/claude-dev-skills.git
 cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 ```
 
-`sh scripts/install.sh` links every skill of a clone into `~/.claude/skills/` instead (`CLAUDE_HOME` moves the target), so a `git pull` updates them. It leaves alone any file that is not one of its links and says so.
+`sh scripts/install.sh` links the skills of a clone instead, so a `git pull` updates them: `skills/` into `~/.agents/skills/` and `~/.claude/skills/` (Claude Code does not read `~/.agents/skills/`), `claude-skills/` into `~/.claude/skills/` only, `codex-skills/` into `~/.agents/skills/` only. `CLAUDE_HOME` and `AGENTS_HOME` move the targets. It removes its links whose target is gone and its old links in `~/.codex/skills/`, and leaves alone any file that is not one of its links and says so.
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup` and `parallel-issues` also need `git` and `gh` (or `tea` for Forgejo).
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs the Codex CLI, and Node with the [Codex plugin](https://github.com/openai/codex-plugin-cc) for background runs; `claude-delegate` needs Claude Code on the `PATH`.
 
 ## Layout
 
-- `skills/<name>/SKILL.md`: a skill, with its `references/`, `scripts/`, `templates/` and `tests/` beside it.
-- `.claude-plugin/marketplace.json`: the plugin marketplace; a test checks that it lists every skill.
+- `skills/<name>/SKILL.md`: a skill for any agent, with its `references/`, `scripts/`, `templates/` and `tests/` beside it.
+- `claude-skills/<name>/SKILL.md`: a skill for Claude Code only, laid out the same way.
+- `codex-skills/<name>/SKILL.md`: a skill for Codex only, laid out the same way.
+- `.claude-plugin/marketplace.json`: the plugin marketplace; a test checks that it lists every skill in `skills/` and `claude-skills/`, and none in `codex-skills/`.
 - `scripts/test.sh`: every test, what CI runs.
 - `AGENTS.md`: how to work in this repo, for people and agents.
 

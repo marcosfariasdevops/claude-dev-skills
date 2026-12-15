@@ -1,6 +1,6 @@
 # Foundations: color, type, shape, elevation, motion, Expressive
 
-Sources: the first Source line of a rule is the m3.material.io page that states it (rendered in headless Chromium with `scripts/m3page.py`); the second is the developer.android.com Compose page or the Material Components Android theming docs (GitHub) that give the Compose or View API and token values. Quotes are verbatim from pages read. The M3 site renders its type-token and spring-token tables collapsed, so type sizes and spring stiffness/damping values rest on the second source only.
+Sources: the first Source line of a rule is the m3.material.io page that states it (rendered in headless Chromium with `../scripts/m3page.py`); the second is the developer.android.com Compose page or the Material Components Android theming docs (GitHub) that give the Compose or View API and token values. Quotes are verbatim from pages read. The M3 site renders its type-token and spring-token tables collapsed, so type sizes and spring stiffness/damping values rest on the second source only.
 
 ## Color
 

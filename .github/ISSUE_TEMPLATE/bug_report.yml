@@ -16,9 +16,11 @@ body:
         - m3-compliance
         - flatpak-compliance
         - linux-build-compliance
+        - ci-optimization
         - parallel-issues
         - project-cleanup
         - project-setup
+        - delegate
     validations:
       required: true
   - type: textarea

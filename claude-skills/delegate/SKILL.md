@@ -1,0 +1,96 @@
+---
+name: delegate
+description: Hand bounded coding tasks from Claude Code to an implementer engine, OpenCode on its free models (the default) or OpenAI Codex, held to a file scope it may write and read, at a model picked from the task's tier (easy, medium, hard), with Claude planning, writing the handoff, and reviewing the result, and every run recorded in a ledger in the repository so the same task can be rerun with other settings and compared. Use for /delegate, or when the user wants Claude as planner or orchestrator and another agent as implementer, asks to "delegate this", "send this to OpenCode", "send this to Codex", "let Codex implement it", or to split work between Claude and a cheaper or free model by difficulty. Not for a change about as short as its spec, UI finished by looking at screenshots, or a second opinion on a diff (use /codex:review or /codex:adversarial-review).
+---
+
+# delegate
+
+`/delegate <task>` (or "delegate this"): Claude plans, writes the handoff and reviews; an engine writes the code. The engine is the implementer only: reasoning, design and diagnosis stay with Claude, so a hard task reaches it as an implementation plan, not as an open question. Paths below are relative to this skill's directory. Needs Python 3.11 or later and one engine:
+
+| Engine | Runs | Needs | Models |
+| --- | --- | --- | --- |
+| `opencode` (default; `--engine opencode`, or `DELEGATE_ENGINE`) | `opencode run --standalone --format json` inside bubblewrap | `opencode` and `bwrap` on `PATH`, OpenCode logged in | Only the free models of the OpenCode account, so a run spends no quota that costs money. `--show-models` lists them; any other model is refused unless `--allow-paid`. |
+| `codex` (`--engine codex`) | `codex exec` with a permission profile | `codex` on `PATH`, logged in; `--background` also needs the Codex plugin (`openai/codex-plugin-cc`, `/codex:setup`) and Node | The tier's Codex model and effort; no tier uses Codex's top reasoning model. |
+
+Free models are weaker than a paid implementer. Keep the handoff narrow, name the check, and expect to escalate. The free list rotates; `--show-models` shows what exists today, and a tier whose model is gone fails with the engine's own error: override it in the tiers file.
+
+## When to delegate
+
+A delegated unit costs Claude the handoff, the round trips to run it, and the review of its diff; it saves only the code Claude does not write. It pays when all three hold:
+
+- The code is many times the handoff, about ten times or more: a migration across many files, a new test suite, a repetitive refactor.
+- The done-when check is a command, not a look.
+- Nothing visual has to be iterated on.
+
+It does not pay for a change about as long as its spec (a constant, a string, a short fix whose line is known): writing the handoff costs what writing the code would, so Claude writes it. Nor for UI that is finished by looking at screenshots: the engine writes a first draft, and the look-and-fix loop stays with Claude. The `lever` column of `python3 scripts/ledger.py list` shows what past units paid: a unit near 1x would have cost less written directly. The readings behind this are in `references/benchmarks.md`.
+
+## Tiers
+
+| Tier | Task | Default model (OpenCode), model and effort (Codex) |
+| --- | --- | --- |
+| `easy` | Mechanical, the change is spelled out and repeats: a rename, a format or an API swap across many files, the same edit applied many times. (One string, one constant, one fix with its line known is shorter written than specified: Claude writes it.) | OpenCode `opencode/hy4-flash-free`; Codex `gpt-6.2-sol`, `low` |
+| `medium` | One module, the behaviour and interface are given, tests exist or are named: a feature slice, a bug with a known cause, a refactor inside a module. | OpenCode `opencode/deepseek-v4.1-flash-free`; Codex `gpt-6.2-sol`, `medium` |
+| `hard` | Several modules, concurrency, data migration, security, a public API, or a change where a wrong step is costly to undo, with its design and cause already settled by Claude. | OpenCode `opencode/deepseek-v4.1-flash-free`; Codex `gpt-6.2-sol`, `high` |
+
+Pick the lowest tier that fits every line of the row; one doubt moves it up. A task too vague to write a done-when check for, or whose cause is still unknown, is not ready to delegate: Claude plans or diagnoses it first, or splits it.
+
+The defaults come from the benchmark readings in `references/benchmarks.md`; recheck them there when a new model ships, and add the new readings as a dated section. Model names change: `python3 scripts/delegate.py --show-tiers [--engine <e>]` prints the table in effect. Override a tier per engine in `~/.config/delegate/tiers.json` (or `$DELEGATE_TIERS`, or `--tiers`), for example `{"opencode": {"hard": {"model": "opencode/<free-model>"}}, "codex": {"hard": {"model": "<model>", "effort": "xhigh"}}}` (a file without engine keys is Codex's, as before); keep every tier on an implementation model. The OpenCode tiers take no effort. The OpenCode defaults are zero-retention models only, chosen from the readings in `references/benchmarks.md`: several free models keep or train on what they receive, so they stay out of the defaults, and a private repository should not override them with those. Efforts: `low`, `medium`, `high`, `xhigh`, `max`; `ultra` (hands work on to sub-agents) and `persistent` (open-ended runs) are refused, since a delegated unit is bounded. `~/.codex/models_cache.json` lists the models the account has.
+
+## Scope, check and ledger
+
+A writing unit should get a scope: the paths it may write and the paths it may read besides them, directories or files relative to the repository root. Give them inline (`--write <path>`, `--read <path>`, both repeatable) or by name (`--scope <name>`) from `.agent-scopes.toml` at the repository root:
+
+```toml
+[scope.android]
+write = ["androidApp"]
+read = ["sharedLogic", "sharedUI"]
+check = "./gradlew :androidApp:compileDebugKotlin --offline -q"
+```
+
+The scope is enforced, not only asked for: the handoff states it, and the run also holds the engine to it. For OpenCode, whose v2 permission rules were not applied in tests, the run is wrapped in bubblewrap: the root is read-only, only the write paths (and existing build outputs) are writable, the read-blocked paths are masked, and OpenCode's own state directories stay writable. A write outside the scope fails inside the run, or lands in a mask and is lost; the model may still report it as done, so the diff is the evidence. `--no-sandbox` drops bubblewrap and leaves only the post-run guard; `--no-read-block` lifts the read limit. For Codex, a permission profile (`default_permissions`, `[permissions.delegate.filesystem]`) makes only the write paths writable in the worktree, at the OS level, `apply_patch` included. Every tracked path outside `write` and `read` is denied to reads as well, so a weaker model cannot wander through the repository; top-level files stay readable, and `--no-read-block` lifts the read limit. Build outputs that already exist next to a Gradle, Node, Cargo or Python manifest stay writable. No scope keeps the plain sandbox below.
+
+Hiding files breaks builds, so the build does not run in the sandbox. With Codex, `--check <cmd>` (or the scope's `check`) offers the unit's check to Codex as the `run_check` tool, an MCP server that runs that one command outside the sandbox, with no arguments from the model, and returns its exit code and last lines. Name it in the handoff as the way to verify the unit, not as a way around the scope: a model told it bypasses a limit refuses it. OpenCode has no such tool: its unit is checked once, after the run.
+
+After the run the script checks the result: a change outside `write` fails the unit (exit 4), and the check runs once more (exit 5 when it fails). Changes already uncommitted before the run do not count unless the run touches them again.
+
+Every foreground run is recorded in `.agent-delegate/ledger.jsonl` in the repository: harness, model, effort, scope, read block, base commit, the handoff's hash, tokens, time, tool calls, and the guard's and the check's verdicts, and the run's size: the handoff's characters against the lines and characters the run wrote. `ledger.py list` shows their ratio as `lever`, the characters of code written per character of handoff. The handoff itself is kept in `.agent-delegate/handoffs/<sha256>.md` (`--no-handoff` records the run without it; the repository may be public). Commit both with the unit. To compare settings on the same task:
+
+```sh
+python3 scripts/delegate.py --replay <id> [--model <m>] [--effort <e>] [--no-read-block] [--setup "npm ci"]
+python3 scripts/ledger.py compare <id>
+python3 scripts/ledger.py list
+```
+
+`--replay` runs the recorded handoff again in a temporary worktree at its base commit, with the top-level ignored files (`local.properties`, `.env.local`) copied in and `--setup` run first, and records the new run with `replay_of`. The other delegate skill writes the same ledger, so `compare` lines up both harnesses on one task.
+
+## Steps
+
+1. **Read the repo's rules.** `AGENTS.md`, `CLAUDE.md`, the user's global instructions: branches and worktrees, commit format and trailers, what must not run locally, the gate. Codex and OpenCode read `AGENTS.md` themselves; the handoff repeats only what it would miss (`CLAUDE.md`-only rules, the user's instructions). Done when you know where the work goes and how it is committed.
+
+2. **Plan and split.** Break the work into units one engine run can finish, each with the paths it writes, the paths it needs to read, and a check that proves it done (a command, for `--check`). Keep design decisions, cross-module contracts and anything the user must decide on Claude's side. A unit that fails the test in "When to delegate" is Claude's to write, not the engine's. Done when every unit has a tier from the table, a scope and a done-when check, or is marked for Claude.
+
+3. **Give each unit a worktree.** A unit that edits files runs in its own worktree on its own branch, made the way the repo's rules say, so parallel units and the user's checkout stay apart. Read-only units (diagnosis, research) can share one. Done when each writing unit has a path.
+
+4. **Write the handoff.** Copy `templates/handoff.md` to the scratchpad and fill it in: goal, scope (the same write and read paths the run gets), interface, done-when check, edge cases, rules, what to report. Spell out the edge cases: a weaker model follows the spec closely and does not think past it. Name the boundary of every match or route (an exact match or a prefix, and what must not match: `#settings` and `#settings/<page>` but not `#settings-foo`), the empty and error states, and an accessible name for every new control. In a measured run both blocking bugs were gaps of this kind in the handoff, not errors of the engine. Done when someone with no access to this conversation could do the unit from the file alone.
+
+5. **Run.**
+
+   ```sh
+   python3 scripts/delegate.py <easy|medium|hard> --prompt-file <scratchpad>/<unit>.md --cwd <worktree> \
+     [--engine opencode|codex] [--scope <name> | --write <path>... --read <path>...] [--check "<cmd>"] [--no-read-block] \
+     [--model <m>] [--effort <e>] [--read-only] [--json] [--no-ledger] [--no-handoff] [--background] [--dry-run]
+   ```
+
+   With `--engine opencode` (the default) this runs `opencode run --standalone --auto` on the tier's free model inside bubblewrap, and prints the final message. With `--engine codex` it runs `codex exec` with the tier's model and effort and `approval_policy="never"`. Writes are allowed unless `--read-only`. Without a scope the engine can write the worktree; with one, only its scope (the profile above). Either way it cannot write the repository's `.git`, so it cannot commit; it leaves its changes uncommitted. Codex also has no network; OpenCode needs it for the model. `--dry-run` prints the command. Exit 4 means a change outside the scope, exit 5 a failed check. A unit likely to run over two minutes runs in a background shell of your own, so the ledger still gets its line; tell the user what runs. `--background` (Codex only) hands the unit to the Codex plugin instead (follow it with `/codex:status` and `/codex:result`): the plugin cannot take a permission profile (issue #76), so it refuses a scope and records nothing. Independent units can run at once, one worktree each. Done when every run finished or was stopped.
+
+6. **Review.** Read the uncommitted diff in the worktree (`git diff`, `git status` for new files) against the done-when check and the repo's rules; run the checks the repo allows locally. The engine's report is a claim; the diff, the guard and the check are the evidence (`python3 scripts/ledger.py show <id>`). Size the review to the diff's risk, not to the paths it touches: a version line, a string or a constant needs a read of the diff; a reviewer subagent on a lighter model (Sonnet) is enough for `easy` and `medium` units; keep the deepest review for `hard` units and for changes to security, stored data or a public API. A review that costs more than the run says the unit should not have been delegated. Done when each unit is accepted or has a named failure.
+
+7. **Escalate or fix.** A failed unit with a small, clear fix: Claude fixes it, or resumes the thread (Codex: `codex exec resume <session_id> "<fix>"`; OpenCode: `opencode run --standalone -s <session_id> "<fix>"`, both in the worktree, the id from the ledger entry). A unit that keeps failing on a free model can go to `--engine codex` before it goes back to Claude, if the user allows the spend. A unit that failed on understanding: rerun it fresh one tier up (`python3 scripts/delegate.py --next <tier>`) with the failure added to the handoff. Escalate once per tier; a `hard` unit that fails goes back to Claude. Done when every unit is accepted.
+
+8. **Land and report.** Commit each accepted unit as the repo's rules say, with the trailer it asks for naming the model that wrote the code, and with its `.agent-delegate/` changes (the ledger line and the handoff). Open pull requests as the rules say. Tell the user, per unit, the tier and model that did it, any escalation, and what still needs a person.
+
+## Rules
+
+- Never hand an engine a decision the user has not made, credentials, or a push, merge or release.
+- One unit, one worktree, one engine thread. Do not let two runs write the same files.
+- Do not send an engine anything the user asked to keep private beyond what the repo already holds.
