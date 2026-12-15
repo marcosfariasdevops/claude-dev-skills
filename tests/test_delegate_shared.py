@@ -5,7 +5,7 @@ import os
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-SKILLS = ["claude-skills/codex-delegate", "codex-skills/claude-delegate"]
+SKILLS = ["claude-skills/delegate", "codex-skills/claude-delegate"]
 SHARED = ["scripts/scope.py", "scripts/run_check_mcp.py", "scripts/ledger.py",
           "tests/test_scope.py", "tests/test_run_check_mcp.py", "tests/test_ledger.py"]
 

@@ -14,6 +14,15 @@ import delegate  # noqa: E402
 import ledger  # noqa: E402
 
 
+def setUpModule():
+    # why: main() defaults to the OpenCode engine, and these tests drive the fake Codex binary
+    os.environ["DELEGATE_ENGINE"] = "codex"
+
+
+def tearDownModule():
+    os.environ.pop("DELEGATE_ENGINE", None)
+
+
 class TiersTest(unittest.TestCase):
     def test_defaults_when_no_file(self):
         self.assertEqual(delegate.load_tiers("/nonexistent/tiers.json"), delegate.DEFAULT_TIERS)
@@ -50,7 +59,8 @@ class TiersTest(unittest.TestCase):
     def test_path_precedence(self):
         self.assertEqual(delegate.tiers_path("a.json", {"CODEX_DELEGATE_TIERS": "b.json"}), "a.json")
         self.assertEqual(delegate.tiers_path(None, {"CODEX_DELEGATE_TIERS": "b.json"}), "b.json")
-        self.assertEqual(delegate.tiers_path(None, {}, "/h"), "/h/.config/codex-delegate/tiers.json")
+        self.assertEqual(delegate.tiers_path(None, {"DELEGATE_TIERS": "c.json", "CODEX_DELEGATE_TIERS": "b.json"}), "c.json")
+        self.assertEqual(delegate.tiers_path(None, {}, "/h"), "/h/.config/delegate/tiers.json")
 
     def test_escalate(self):
         self.assertEqual(delegate.escalate("easy"), "medium")
@@ -271,6 +281,77 @@ class ScopedRunTest(unittest.TestCase):
         again = ledger.entries(self.root)[1]
         self.assertEqual((again["replay_of"], again["effort"], again["model"]), (first["id"], "high", first["model"]))
         self.assertTrue(again["read_block"])
+
+
+class OpenCodeEngineTest(unittest.TestCase):
+    def test_default_tiers_are_all_free(self):
+        for name, spec in delegate.load_tiers(None, "opencode").items():
+            with self.subTest(tier=name):
+                self.assertTrue(delegate.is_free(spec["model"]))
+
+    def test_free_check(self):
+        self.assertTrue(delegate.is_free("opencode/hy4-flash-free"))
+        self.assertTrue(delegate.is_free("opencode/big-pickle"))
+        self.assertFalse(delegate.is_free("opencode/claude-haiku-5-5"))
+        with self.assertRaises(ValueError):
+            delegate.check_free({"model": "opencode/claude-haiku-5-5"})
+
+    def test_per_engine_override_file(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"opencode": {"easy": {"model": "opencode/x-free"}}, "codex": {"easy": {"model": "c"}}}, fh)
+        try:
+            self.assertEqual(delegate.load_tiers(fh.name, "opencode")["easy"]["model"], "opencode/x-free")
+            self.assertEqual(delegate.load_tiers(fh.name, "codex")["easy"]["model"], "c")
+        finally:
+            os.unlink(fh.name)
+
+    def test_flat_file_is_codex_only(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"easy": {"model": "c"}}, fh)
+        try:
+            self.assertEqual(delegate.load_tiers(fh.name, "codex")["easy"]["model"], "c")
+            self.assertEqual(delegate.load_tiers(fh.name, "opencode"), delegate.OPENCODE_TIERS)
+        finally:
+            os.unlink(fh.name)
+
+    def test_sandbox_binds_only_the_scope(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as cwd:
+            os.makedirs(os.path.join(cwd, "src"))
+            os.makedirs(os.path.join(cwd, "docs"))
+            plan = {"write": ["src"], "outputs": [], "deny_write": [], "deny_read": ["docs"]}
+            cmd = delegate.sandbox_prefix(cwd, plan, home="/nonexistent")
+            self.assertEqual(cmd[:4], ["bwrap", "--ro-bind", "/", "/"])
+            self.assertIn(["--bind", os.path.join(cwd, "src"), os.path.join(cwd, "src")],
+                          [cmd[i:i + 3] for i in range(len(cmd))])
+            self.assertNotIn(["--bind", cwd, cwd], [cmd[i:i + 3] for i in range(len(cmd))])
+            self.assertIn(["--tmpfs", os.path.join(cwd, "docs")], [cmd[i:i + 2] for i in range(len(cmd))])
+
+    def test_sandbox_without_scope_binds_the_worktree_and_read_only_binds_nothing(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as cwd:
+            rw = delegate.sandbox_prefix(cwd, None, home="/nonexistent")
+            self.assertIn(["--bind", cwd, cwd], [rw[i:i + 3] for i in range(len(rw))])
+            ro = delegate.sandbox_prefix(cwd, None, write=False, home="/nonexistent")
+            self.assertNotIn("--bind", ro)
+
+    def test_command_runs_standalone_with_the_handoff_last(self):
+        cmd = delegate.opencode_command("opencode", {"model": "opencode/big-pickle"}, "do it", "/w", sandbox=False)
+        self.assertEqual(cmd[:3], ["opencode", "run", "--standalone"])
+        self.assertEqual(cmd[-1], "do it")
+        self.assertIn("opencode/big-pickle", cmd)
+
+    def test_parse_events(self):
+        lines = [
+            {"type": "step_start", "sessionID": "ses_1", "part": {}},
+            {"type": "tool_use", "sessionID": "ses_1", "part": {"tool": "write"}},
+            {"type": "step_finish", "sessionID": "ses_1", "part": {"cost": 0, "tokens": {
+                "input": 10, "output": 2, "reasoning": 3, "cache": {"read": 5, "write": 0}}}},
+            {"type": "text", "sessionID": "ses_1", "part": {"text": "done"}},
+            {"type": "step_finish", "sessionID": "ses_1", "part": {"cost": 0, "tokens": {
+                "input": 1, "output": 1, "reasoning": 0, "cache": {"read": 2, "write": 0}}}},
+        ]
+        got = delegate.parse_opencode_events("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
+        self.assertEqual(got, {"input_tokens": 11, "cached_tokens": 7, "output_tokens": 6, "cost_usd": 0.0,
+                               "turns": 2, "tool_calls": 1, "session_id": "ses_1", "text": "done"})
 
 
 if __name__ == "__main__":

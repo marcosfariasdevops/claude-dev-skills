@@ -104,3 +104,8 @@ All at max, except 6.3 Astra at persistent.
 - `hard`: `gpt-6.2-sol`, `high`, kept. Medium to high gains 3 points for 47% more tokens and 55% more time: a small premium for the tier where a wrong step is costly. xhigh (+1 for +20% tokens) and max (+1 more for twice the tokens) are not worth it.
 - Older models are not worth it. GPT-6.1 Sol has 6.2 Sol's price and about its tokens at each effort, but scores 5 to 6 points less (medium 46 against 52) and runs slower. GPT-6 Sol and the GPT-5.6 models score lower at max than 6.2 Sol does at medium. GPT-6.1 Terra at high (43, $0.08) scores close to 6.2 Sol at low (41, $0.06) for more tokens and time.
 - Not adopted: GPT-6.3 Astra at medium scores 57, as much as Sol at max, for fewer tokens and in 2.2 min against 12.2. It is the top reasoning model, which the skill keeps off Codex's side. GPT-6.2 Astra and GPT-6 Astra score the same or less for more tokens.
+
+
+## OpenCode free models (2026-12-15)
+
+Not benchmarked. `opencode models` listed these free models that day: `big-pickle`, `deepseek-v4.1-flash-free`, `flint-v1.1-free`, `hy4-flash-free`, `iceman-free`, `mimo-v2.6-flash-free`, `muse-ember-1.1-free`, `nemotron-3.5-lightning-free`, `nemotron-3.5-super-vl-free`, `subq-savant-1.4-free`, `tidepool-alpha-free`. The defaults are `deepseek-v4.1-flash-free` (easy, medium), which completed a scoped test run with correct tool use and no cost, and `big-pickle` (hard), chosen by its name and size, not by a reading. Replace them with readings, and compare runs with `python3 scripts/ledger.py compare <id>`. The free list changes: `--show-models` prints the current one.
