@@ -196,13 +196,15 @@ def snapshot(root):
     return {p: _fingerprint(root, p) for p in changed_paths(root)}
 
 
-def guard(root, scope, before=None):
-    """Paths the run changed outside the write scope; empty when the unit kept to it.
-
-    before (from snapshot) holds what was already uncommitted: such a path counts only
-    if the run changed it again.
-    """
+def run_changed(root, before=None):
+    """Paths the run changed: before (from snapshot) holds what was already uncommitted,
+    and such a path counts only if the run changed it again."""
     before = before or {}
     changed = [p for p in changed_paths(root) if p not in before or before[p] != _fingerprint(root, p)]
     changed += [p for p in before if p not in changed and before[p] != _fingerprint(root, p)]
-    return sorted(p for p in set(changed) if not (scope.write and _inside(p, scope.write)))
+    return sorted(set(changed))
+
+
+def guard(root, scope, before=None):
+    """Paths the run changed outside the write scope; empty when the unit kept to it."""
+    return [p for p in run_changed(root, before) if not (scope.write and _inside(p, scope.write))]

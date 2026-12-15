@@ -249,6 +249,7 @@ class ScopedRunTest(unittest.TestCase):
         self.assertTrue(entry["check_passed"])
         self.assertEqual(entry["result"]["input_tokens"], 100)
         self.assertEqual(entry["result"]["cached_tokens"], 70)
+        self.assertGreater(entry["size"]["handoff_chars"], 0)
         self.assertEqual(entry["result"]["tool_calls"], 1)
         self.assertEqual(ledger.load_handoff(self.root, entry["handoff"]), "add a thing")
 

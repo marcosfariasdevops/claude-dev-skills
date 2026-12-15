@@ -78,6 +78,23 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("0.123", buf.getvalue())
         self.assertIn("pass", buf.getvalue())
 
+    def test_written_counts_tracked_and_new_files(self):
+        with open(os.path.join(self.root, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("bb\ncc\n")
+        with open(os.path.join(self.root, "new.txt"), "w", encoding="utf-8") as fh:
+            fh.write("xyz\n")
+        size = ledger.written(self.root, ["a.txt", "new.txt"])
+        self.assertEqual(size, {"lines_added": 3, "lines_removed": 1, "chars_added": 7})
+        self.assertEqual(ledger.written(self.root, [])["chars_added"], 0)
+
+    def test_leverage_and_its_column(self):
+        e = self.entry("abc")
+        self.assertIsNone(ledger.leverage(e))
+        e["size"] = {"handoff_chars": 100, "lines_added": 40, "lines_removed": 2, "chars_added": 1250}
+        self.assertEqual(ledger.leverage(e), 12.5)
+        self.assertIn("12.5x", ledger.row(e))
+        self.assertIn("+40/-2", ledger.row(e))
+
     def test_worktree_gets_local_files_and_setup(self):
         with open(os.path.join(self.root, ".gitignore"), "w", encoding="utf-8") as fh:
             fh.write("local.properties\nbuild/\n")
