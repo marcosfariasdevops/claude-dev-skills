@@ -191,6 +191,11 @@ for e in ({"type": "thread.started", "thread_id": "t1"},
 '''
 
 
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def git_repo():
     root = tempfile.mkdtemp()
     subprocess.run(["git", "init", "-q", root], check=True)
@@ -242,7 +247,10 @@ class ScopedRunTest(unittest.TestCase):
 
     def test_scoped_run_is_enforced_and_recorded(self):
         code, out, _ = self.run_unit(["--write", "app", "--read", "core", "--check", "true"], touch="app/Main.kt")
-        self.assertEqual((code, out.strip()), (0, "done"))
+        self.assertEqual(code, 0)
+        self.assertIn("status: passed after 1 attempt(s)", out)
+        self.assertIn("changed: app/Main.kt +1/-1", out)
+        self.assertIn("\n  done\n", out)
         argv = self.argv()
         self.assertIn('default_permissions="delegate"', argv)
         profile = next(c for c in argv if c.startswith("permissions.delegate.filesystem="))
@@ -283,6 +291,70 @@ class ScopedRunTest(unittest.TestCase):
         again = ledger.entries(self.root)[1]
         self.assertEqual((again["replay_of"], again["effort"], again["model"]), (first["id"], "high", first["model"]))
         self.assertTrue(again["read_block"])
+
+    def test_failed_check_resumes_the_same_session_until_it_passes(self):
+        marker = os.path.join(tempfile.mkdtemp(), "seen")
+        check = f"test -f {marker} || {{ touch {marker}; echo 'error: Main.kt:3: boom'; exit 1; }}"
+        code, out, _ = self.run_unit(["--write", "app", "--check", check], touch="app/Main.kt")
+        self.assertEqual(code, 0)
+        self.assertIn("status: passed after 2 attempt(s)", out)
+        argv = self.argv()
+        self.assertEqual(argv[:2], ["exec", "resume"])
+        self.assertEqual(argv[-2], "t1")
+        self.assertIn("error: Main.kt:3: boom", argv[-1])
+        self.assertNotIn("-C", argv)
+        self.assertIn('default_permissions="delegate"', argv)
+        [entry] = ledger.entries(self.root)
+        self.assertEqual((entry["status"], entry["attempts"], entry["result"]["input_tokens"]), ("passed", 2, 200))
+        run = ledger.run_dir(self.root, entry["id"])
+        self.assertIn("app/Main.kt", read(os.path.join(run, "diff.patch")))
+        self.assertIn("attempt 1", read(os.path.join(run, "check.log")))
+        self.assertIn("runs/", read(os.path.join(self.root, ".agent-delegate", ".gitignore")))
+
+    def test_the_same_failure_twice_stops_the_loop(self):
+        code, out, _ = self.run_unit(["--write", "app", "--check", "echo 'error: took 12 ms'; exit 1",
+                                      "--max-attempts", "5"])
+        self.assertEqual(code, 5)
+        self.assertIn("status: no_progress after 2 attempt(s) - needs Claude", out)
+
+    def test_max_attempts_one_runs_once(self):
+        code, _, _ = self.run_unit(["--write", "app", "--check", "false", "--max-attempts", "1"])
+        self.assertEqual(code, 5)
+        self.assertEqual(ledger.entries(self.root)[0]["status"], "check_failed")
+
+    def test_unscoped_resume_keeps_the_sandbox_as_config(self):
+        argv = delegate.codex_resume(["codex", "exec", "-C", "/w", "--json", "-m", "m", "-s", "workspace-write", "go"],
+                                     "t9", "fix it")
+        self.assertEqual(argv, ["codex", "exec", "resume", "--json", "-m", "m", "-c", 'sandbox_mode="workspace-write"',
+                                "t9", "fix it"])
+
+
+class CheckOutputTest(unittest.TestCase):
+    def test_filter_keeps_errors_and_the_tail_once(self):
+        noise = [f"compiling {i}" for i in range(100)]
+        out = "\n".join(noise[:10] + ["src/a.rs:4:2: error: no field"] + noise[10:] + ["FAILED"])
+        got = delegate.filter_check(out, tail=5).splitlines()
+        self.assertEqual(got[0], "src/a.rs:4:2: error: no field")
+        self.assertEqual(got[-1], "FAILED")
+        self.assertEqual(len(got), 6)
+
+    def test_filter_caps_its_size(self):
+        self.assertLessEqual(len(delegate.filter_check("error " * 5000, limit=100)), 105)
+
+    def test_signature_ignores_numbers_but_not_messages(self):
+        sig = delegate.failure_signature
+        self.assertEqual(sig("error: x took 12 ms"), sig("error: x took 31 ms"))
+        self.assertNotEqual(sig("error: x"), sig("error: y"))
+
+    def test_summary_shortens_a_long_report(self):
+        entry = {"id": "r1", "harness": "codex", "model": "m", "effort": "low", "tier": "easy", "attempts": 1,
+                 "status": "passed", "check": "make", "check_passed": True, "scope": None,
+                 "result": {"secs": 1, "input_tokens": 1, "cached_tokens": 0, "output_tokens": 1}}
+        text = "\n".join(f"line {i}" for i in range(40))
+        out = delegate.summary(entry, "", text, "runs/r1")
+        self.assertIn("... 30 more lines in report.md", out)
+        self.assertIn("changed: nothing", out)
+        self.assertIn("line 39", delegate.summary(entry, "", text, "runs/r1", full=True))
 
 
 class OpenCodeEngineTest(unittest.TestCase):
@@ -340,6 +412,8 @@ class OpenCodeEngineTest(unittest.TestCase):
         self.assertEqual(cmd[:3], ["opencode", "run", "--standalone"])
         self.assertEqual(cmd[-1], "do it")
         self.assertIn("opencode/big-pickle", cmd)
+        again = delegate.opencode_command("opencode", {"model": "m"}, "fix", "/w", sandbox=False, session="ses_1")
+        self.assertEqual(again[-3:], ["-s", "ses_1", "fix"])
 
     def test_parse_events(self):
         lines = [

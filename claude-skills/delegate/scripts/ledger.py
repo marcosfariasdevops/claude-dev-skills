@@ -12,8 +12,12 @@ $AGENT_DELEGATE_LEDGER moves the ledger file. Shared by codex-delegate and claud
 the two copies are kept identical by a test.
 
     ledger.py list [--last N]
-    ledger.py show <id>
+    ledger.py show <id> [--diff | --log | --check | --report]
     ledger.py compare <id | handoff hash prefix>
+    ledger.py stats
+
+.agent-delegate/runs/<id>/ keeps a run's artifacts (engine events, the final message, check output, the
+diff); it is ignored by git, so the ledger line is the committed record and the artifacts stay local.
 """
 import argparse
 import contextlib
@@ -33,6 +37,36 @@ DIR = ".agent-delegate"
 def ledger_path(root, env=None):
     env = os.environ if env is None else env
     return env.get("AGENT_DELEGATE_LEDGER") or os.path.join(root, DIR, "ledger.jsonl")
+
+
+def run_dir(root, entry_id):
+    return os.path.join(root, DIR, "runs", entry_id)
+
+
+def ignore_runs(root):
+    """Keep the artifacts out of git: .agent-delegate/.gitignore lists runs/."""
+    path = os.path.join(root, DIR, ".gitignore")
+    lines = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    if "runs/" not in lines:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("runs/\n")
+
+
+def save_artifact(root, entry_id, name, text):
+    """Write one artifact of a run and return its path relative to root."""
+    ignore_runs(root)
+    path = os.path.join(run_dir(root, entry_id), name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return os.path.relpath(path, root)
+
+
+ARTIFACTS = {"diff": "diff.patch", "log": "events.jsonl", "check": "check.log", "report": "report.md"}
 
 
 def handoff_path(root, digest):
@@ -182,7 +216,7 @@ def worktree_at(root, base, setup=None):
 
 COLUMNS = [("id", 20), ("harness", 7), ("model", 18), ("effort", 6), ("block", 5), ("secs", 6),
            ("input", 9), ("cached", 9), ("output", 7), ("cost", 7), ("tools", 5), ("lines", 9), ("lever", 6),
-           ("check", 5), ("guard", 5)]
+           ("check", 5), ("guard", 5), ("tries", 5), ("status", 12)]
 
 
 def row(e):
@@ -194,8 +228,54 @@ def row(e):
     values = [e["id"], e["harness"], e["model"], e["effort"], "on" if e.get("read_block") else "off",
               r.get("secs", "-"), r.get("input_tokens", "-"), r.get("cached_tokens", "-"),
               r.get("output_tokens", "-"), "-" if cost is None else f"{cost:.3f}", r.get("tool_calls", "-"),
-              lines, "-" if lever is None else f"{lever:.1f}x", check, len(e.get("guard") or [])]
+              lines, "-" if lever is None else f"{lever:.1f}x", check, len(e.get("guard") or []),
+              e.get("attempts", 1), status(e)]
     return "  ".join(str(v).ljust(w) for v, (_, w) in zip(values, COLUMNS))
+
+
+def status(e):
+    """The run's outcome; older entries, recorded before status existed, are read from their verdicts."""
+    if e.get("status"):
+        return e["status"]
+    if (e.get("result") or {}).get("exit"):
+        return "engine_error"
+    if e.get("guard"):
+        return "scope_breach"
+    return {True: "passed", False: "check_failed", None: "unchecked"}[e.get("check_passed")]
+
+
+OK = {"passed", "unchecked"}
+
+
+def stats(rows):
+    """Per engine, model and tier: how many units, how many passed, on the first attempt or after fixes."""
+    groups = {}
+    for e in rows:
+        groups.setdefault((e["harness"], e["model"], e["tier"]), []).append(e)
+    out = []
+    for (harness, model, tier), es in sorted(groups.items()):
+        ok = [e for e in es if status(e) in OK]
+        first = [e for e in ok if e.get("attempts", 1) == 1]
+        levers = sorted(v for v in (leverage(e) for e in es) if v is not None)
+        tokens = [(e.get("result") or {}).get("input_tokens", 0) + (e.get("result") or {}).get("output_tokens", 0)
+                  for e in es]
+        out.append({"harness": harness, "model": model, "tier": tier, "units": len(es), "passed": len(ok),
+                    "first_try": len(first), "needs_claude": len(es) - len(ok),
+                    "attempts": round(sum(e.get("attempts", 1) for e in es) / len(es), 2),
+                    "secs": round(sum((e.get("result") or {}).get("secs", 0) for e in es) / len(es), 1),
+                    "tokens": round(sum(tokens) / len(es)),
+                    "lever": round(levers[len(levers) // 2], 1) if levers else None})
+    return out
+
+
+STAT_COLUMNS = [("harness", 8), ("model", 34), ("tier", 6), ("units", 5), ("passed", 6), ("first_try", 9),
+                ("needs_claude", 12), ("attempts", 8), ("secs", 7), ("tokens", 9), ("lever", 6)]
+
+
+def stats_table(rows):
+    out = ["  ".join(name.ljust(w) for name, w in STAT_COLUMNS)]
+    out += ["  ".join(str("-" if r[name] is None else r[name]).ljust(w) for name, w in STAT_COLUMNS) for r in rows]
+    return "\n".join(out)
 
 
 def table(rows):
@@ -210,8 +290,14 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     ls = sub.add_parser("list")
     ls.add_argument("--last", type=int, default=20)
-    sub.add_parser("show").add_argument("id")
+    show = sub.add_parser("show")
+    show.add_argument("id")
+    part = show.add_mutually_exclusive_group()
+    for name in ARTIFACTS:
+        part.add_argument(f"--{name}", dest="part", action="store_const", const=name,
+                          help=f"print the run's {ARTIFACTS[name]} instead of its entry")
     sub.add_parser("compare").add_argument("ref", help="an entry id or a handoff hash prefix")
+    sub.add_parser("stats", help="per engine, model and tier: units, passes, first-try passes, attempts")
     a = p.parse_args(argv)
     out = subprocess.run(["git", "-C", a.cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     root = out.stdout.strip() or a.cwd
@@ -222,7 +308,17 @@ def main(argv=None):
         if not e:
             print(f"no entry {a.id}", file=sys.stderr)
             return 1
+        if a.part:
+            path = os.path.join(run_dir(root, a.id), ARTIFACTS[a.part])
+            if not os.path.isfile(path):
+                print(f"no {a.part} kept for {a.id}: {os.path.relpath(path, root)} is missing", file=sys.stderr)
+                return 1
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                sys.stdout.write(fh.read())
+            return 0
         print(json.dumps(e, indent=2, sort_keys=True))
+    elif a.cmd == "stats":
+        print(stats_table(stats(entries(root))))
     else:
         rows = same_task(root, a.ref)
         if not rows:
