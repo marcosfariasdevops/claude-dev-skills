@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import ledger  # noqa: E402
@@ -88,7 +88,7 @@ class LedgerTest(unittest.TestCase):
         with redirect_stdout(buf):
             self.assertEqual(ledger.main(["--cwd", self.root, "show", e["id"], "--diff"]), 0)
         self.assertEqual(buf.getvalue(), "+x\n")
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(ledger.main(["--cwd", self.root, "show", e["id"], "--check"]), 1)
         with open(os.path.join(self.root, ".agent-delegate", ".gitignore"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "runs/\n")
