@@ -12,6 +12,42 @@ Readings that set the tier table in `SKILL.md` and `DEFAULT_TIERS` in [scripts/d
 
 The Intelligence Index is a general composite, not a coding score. Artificial Analysis shows Terminal-Bench, FrontierCode and SciCode per model at max only, so the per-effort comparison rests on the general index.
 
+## 2026-12-15
+
+Source: Artificial Analysis per-model pages `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and the Anthropic provider page, read 2026-12-15. The index and output tokens per task are unchanged from 2026-12-12; this reading adds the full cost per Intelligence Index task ("Cost per Intelligence Index task", input tokens included) at every effort. Prices are unchanged and match Anthropic's pricing page.
+
+| Model, effort | Index | Output tokens per task | Time per task (min) | Cost per task |
+| --- | --- | --- | --- | --- |
+| Fable 5.2, max | 65 | 274k | 42.5 | $26.54 |
+| Fable 5.2, xhigh | 62 | 162k | 25.2 | $14.83 |
+| Fable 5.2, high | 62 | 97.8k | 15.4 | $9.08 |
+| Fable 5.2, medium | 56 | 43.1k | 6.7 | $3.80 |
+| Fable 5.2, low | 54 | 35.9k | 5.5 | $3.10 |
+| Opus 5.5, max | 59 | 173k | 25.7 | $10.04 |
+| Opus 5.5, xhigh | 58 | 103k | 15.4 | $6.05 |
+| Opus 5.5, high | 52 | 60.1k | 8.9 | $3.46 |
+| Opus 5.5, medium | 48 | 43.8k | 6.9 | $2.45 |
+| Opus 5.5, low | 35 | 19.1k | 3.0 | $0.98 |
+| Sonnet 5.5, max | 55 | 285k | 31.9 | $10.02 |
+| Sonnet 5.5, xhigh | 50 | 122k | 14.1 | $4.09 |
+| Sonnet 5.5, high | 41 | 58.4k | 6.6 | $1.64 |
+| Sonnet 5.5, medium | 31 | 30.7k | 3.6 | $0.78 |
+| Sonnet 5.5, low | 26 | 20.9k | 2.5 | $0.51 |
+| Haiku 5.5, max | 37 | 226k | 14.8 | $1.87 |
+| Haiku 5.5, xhigh | 35 | 136k | 9.4 | $1.09 |
+| Haiku 5.5, high | 30 | 88.1k | 6.3 | $0.66 |
+| Haiku 5.5, medium | 25 | 53.3k | 4.0 | $0.34 |
+| Haiku 5.5, low | 19 | 28.2k | 2.1 | $0.12 |
+
+Readings:
+
+- Input tokens make up most of the bill: Opus 5.5 at medium costs $2.45 a task against the $0.88 output-only estimate, Sonnet 5.5 at high $1.64 against $0.58.
+- Opus 5.5 at medium costs half again as much as Sonnet 5.5 at high ($2.45 against $1.64) for 7 more points. Opus 5.5 at low (35, $0.98) scores more than Sonnet 5.5 at medium (31, $0.78).
+- Haiku 5.5 at medium (25, $0.34) costs a third less than Sonnet 5.5 at low (26, $0.51) for one point less, but takes longer and scores 33.3% on Terminal-Bench at max.
+- Fable 5.2 at medium (56, $3.80) comes close to Opus 5.5 at xhigh (58, $6.05) for 37% less; Fable 5.2 at high (62, $9.08) beats Opus 5.5 at max (59, $10.04).
+
+Decision: no change of tier. The 2026-12-12 choices rest on points per token and per minute, and the full cost ranks the efforts the same way; Fable stays off Claude's side.
+
 ## 2026-12-12
 
 Source: Artificial Analysis per-model pages, read 2026-12-12: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, and the Anthropic provider page. No page is marked deprecated. Default effort as shown: Fable 5.2 high, Opus 5.5 medium, Sonnet 5.5 high, Haiku 5.5 medium.
