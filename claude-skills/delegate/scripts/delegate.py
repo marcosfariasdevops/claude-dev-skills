@@ -37,9 +37,10 @@ DEFAULT_TIERS = {
 }
 # why: OpenCode takes no effort here; a model name carries its variant, and only free models are used
 OPENCODE_TIERS = {
-    "easy": {"model": "opencode/deepseek-v4.1-flash-free", "effort": None},
+    # why: only zero-retention models (the others keep or train on the code); see references/benchmarks.md
+    "easy": {"model": "opencode/hy4-flash-free", "effort": None},
     "medium": {"model": "opencode/deepseek-v4.1-flash-free", "effort": None},
-    "hard": {"model": "opencode/big-pickle", "effort": None},
+    "hard": {"model": "opencode/deepseek-v4.1-flash-free", "effort": None},
 }
 ENGINE_TIERS = {"codex": DEFAULT_TIERS, "opencode": OPENCODE_TIERS}
 ORDER = ["easy", "medium", "hard"]

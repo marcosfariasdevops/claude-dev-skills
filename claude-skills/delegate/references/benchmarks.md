@@ -108,4 +108,24 @@ All at max, except 6.3 Astra at persistent.
 
 ## OpenCode free models (2026-12-15)
 
-Not benchmarked. `opencode models` listed these free models that day: `big-pickle`, `deepseek-v4.1-flash-free`, `flint-v1.1-free`, `hy4-flash-free`, `iceman-free`, `mimo-v2.6-flash-free`, `muse-ember-1.1-free`, `nemotron-3.5-lightning-free`, `nemotron-3.5-super-vl-free`, `subq-savant-1.4-free`, `tidepool-alpha-free`. The defaults are `deepseek-v4.1-flash-free` (easy, medium), which completed a scoped test run with correct tool use and no cost, and `big-pickle` (hard), chosen by its name and size, not by a reading. Replace them with readings, and compare runs with `python3 scripts/ledger.py compare <id>`. The free list changes: `--show-models` prints the current one.
+**Published readings** (vendor-reported, harnesses differ, treat as rough): DeepSeek V4.1 Flash 74.2 on DeepSWE and 90.6 on Terminal-Bench 2.1 (arXiv 2609.19969); MiMo-V2.6-Flash 67.9 on DeepSWE v1.1 and about 27 on the Artificial Analysis Intelligence Index; Hy4 Flash 64.6 on DeepSWE; Nemotron 3.5 Super about 71 on SWE-bench Verified (table row not confirmed). No reading found for `big-pickle`, `iceman`, `tidepool-alpha`, `flint`, `muse-ember` or `subq-savant`.
+
+**Data use** (OpenCode docs, via third-party summaries, 2026-12): zero retention and no training for `deepseek-v4.1-flash-free` and `hy4-flash-free`, zero retention by default for `mimo-v2.6-flash-free`; `big-pickle`, `iceman-free`, `tidepool-alpha-free` and `flint` may be used to improve the model, and both Nemotron 3.5 models are logged by NVIDIA. That excludes them from the defaults.
+
+**Measured** (this skill, `opencode run` through `scripts/delegate.py`, scoped to `app/` with `tests/` read-only, check = the unit tests, one run per cell, so a pass is a floor, not a ranking): three Python tasks, easy (fix `slugify`, 4 tests), medium (an `Inventory` class, 8 tests), hard (a recursive-descent expression evaluator, 6 test groups with error cases).
+
+| Model | easy | medium | hard |
+| --- | --- | --- | --- |
+| `deepseek-v4.1-flash-free` | pass 38 s | pass 16 s | pass 22 s |
+| `hy4-flash-free` | pass 15 s | pass 30 s | pass 45 s |
+| `mimo-v2.6-flash-free` | pass 20 s | pass 54 s | pass 55 s |
+| `big-pickle` | pass 40 s | pass 46 s | pass 83 s |
+| `flint-v1.1-free` | pass 13 s | pass 24 s | pass 97 s |
+| `iceman-free` | pass 29 s | pass 42 s | pass 62 s |
+| `muse-ember-1.1-free` | pass 10 s | pass 41 s | pass 36 s |
+| `nemotron-3.5-lightning-free` | pass 98 s | pass 98 s | fail |
+| `nemotron-3.5-super-vl-free` | pass 16 s | fail, no output | fail, no output |
+| `subq-savant-1.4-free` | fail, no output | fail, no output | fail, no output |
+| `tidepool-alpha-free` | fail, no output | fail, no output | fail, no output |
+
+The tasks are easy enough that seven models pass all three, so the pass rate does not rank them; speed and data use decide. **Defaults:** `hy4-flash-free` for easy (fastest, fewest tokens, zero retention), `deepseek-v4.1-flash-free` for medium and hard (best published reading, fastest on hard, zero retention); `mimo-v2.6-flash-free` is the zero-retention fallback. Redo the table with harder tasks and several runs per cell when a tier fails in practice, and when the free list changes (`--show-models`).
