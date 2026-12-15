@@ -24,7 +24,7 @@ Skills that need Claude Code itself (subagents, its plugins), in `claude-skills/
 | Skill | What it does |
 | --- | --- |
 | `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
-| `codex-delegate` | Claude plans, writes the handoff and reviews; Codex implements. Picks the Codex implementation model and reasoning effort from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it with `codex exec` in its own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in a ledger in the repository, so the same task can be rerun with other settings and compared. |
+| `delegate` | `/delegate`: Claude plans, writes the handoff and reviews; an engine implements, `opencode` (the free models of the OpenCode account, the default) or `codex` (`--engine codex`). Picks the model from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it in its own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in a ledger in the repository, so the same task can be rerun with other settings and compared. |
 
 ## Codex skills
 
@@ -32,7 +32,7 @@ Skills for [OpenAI Codex](https://github.com/openai/codex), in `codex-skills/`. 
 
 | Skill | What it does |
 | --- | --- |
-| `claude-delegate` | The inverse of `codex-delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in the same ledger as `codex-delegate`. |
+| `claude-delegate` | The inverse of `delegate`: Codex plans, writes the handoff and reviews; Claude Code implements. Picks the Claude implementation model and effort from the task's tier (easy, medium, hard) on Artificial Analysis readings, leaving reasoning and design with Codex, runs `claude -p` in the unit's own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in the same ledger as `delegate`. |
 
 Copy a folder into `~/.agents/skills/`, or let `sh scripts/install.sh` link it (below).
 
@@ -55,7 +55,7 @@ Every skill in `skills/` and `claude-skills/` is a plugin of its own, under the 
 | --- | --- |
 | `ui-compliance` | `kde-compliance`, `gnome-compliance`, `m3-compliance` |
 | `linux-packaging` | `flatpak-compliance`, `linux-build-compliance` |
-| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup`, `codex-delegate` |
+| `repo-workflow` | `ci-optimization`, `parallel-issues`, `project-cleanup`, `project-setup`, `delegate` |
 
 `/plugin marketplace update claude-dev-skills` picks up new versions.
 

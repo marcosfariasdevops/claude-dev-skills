@@ -107,14 +107,14 @@
       ]
     },
     {
-      "name": "codex-delegate",
-      "description": "Claude plans and reviews, Codex implements: hand bounded tasks to Codex at a model and effort picked by tier (easy, medium, hard), held to a file scope and recorded in a ledger for comparison.",
+      "name": "delegate",
+      "description": "Claude plans and reviews, Codex or OpenCode implements: hand bounded tasks to an engine at a model picked by tier (easy, medium, hard), OpenCode on its free models by default, held to a file scope and recorded in a ledger for comparison.",
       "source": "./",
       "strict": false,
       "category": "productivity",
       "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
       "skills": [
-        "./claude-skills/codex-delegate"
+        "./claude-skills/delegate"
       ]
     },
     {
@@ -154,7 +154,7 @@
         "./claude-skills/parallel-issues",
         "./skills/project-cleanup",
         "./skills/project-setup",
-        "./claude-skills/codex-delegate"
+        "./claude-skills/delegate"
       ]
     }
   ]
