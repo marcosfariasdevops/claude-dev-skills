@@ -4,7 +4,9 @@
 
 .agent-delegate/ledger.jsonl holds what ran (harness, model, effort, scope, read block, base
 commit, handoff hash) and what it cost (tokens, cost when the harness reports it, time, tool
-calls) with the guard's and the check's verdicts. .agent-delegate/handoffs/<sha256>.md keeps
+calls) with the guard's and the check's verdicts, and its size: the handoff's characters
+against the lines and characters the run wrote, whose ratio (the leverage) says whether
+handing the unit off paid. .agent-delegate/handoffs/<sha256>.md keeps
 the handoff, so the same task can be run again with other settings (delegate.py --replay).
 $AGENT_DELEGATE_LEDGER moves the ledger file. Shared by codex-delegate and claude-delegate;
 the two copies are kept identical by a test.
@@ -77,6 +79,49 @@ def new_entry(harness, tier, spec, *, read_only, base, handoff, scope, read_bloc
     }
 
 
+def written(root, paths):
+    """Lines and characters the working tree adds and removes in paths, against HEAD.
+
+    Untracked files count whole; binary files are skipped. A path already uncommitted
+    before the run counts its whole diff, so the figure can run high on a dirty tree.
+    """
+    added = removed = chars = 0
+    if not paths:
+        return {"lines_added": 0, "lines_removed": 0, "chars_added": 0}
+    tracked = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", *paths],
+                             capture_output=True, text=True).stdout.split("\0")
+    tracked = [p for p in tracked if p]
+    if tracked:
+        out = subprocess.run(["git", "-C", root, "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", *tracked],
+                             capture_output=True, text=True, errors="replace").stdout
+        for line in out.splitlines():
+            if line.startswith("+") and not line.startswith("+++"):
+                added += 1
+                chars += len(line) - 1
+            elif line.startswith("-") and not line.startswith("---"):
+                removed += 1
+    for rel in set(paths) - set(tracked):
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        added += len(text.splitlines())
+        chars += len(text) - text.count("\n")
+    return {"lines_added": added, "lines_removed": removed, "chars_added": chars}
+
+
+def leverage(entry):
+    """Characters of code written per character of handoff, or None when either is unknown."""
+    size = entry.get("size") or {}
+    if not size.get("handoff_chars") or "chars_added" not in size:
+        return None
+    return size["chars_added"] / size["handoff_chars"]
+
+
 def record(root, entry, env=None):
     path = ledger_path(root, env)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -136,17 +181,20 @@ def worktree_at(root, base, setup=None):
 
 
 COLUMNS = [("id", 20), ("harness", 7), ("model", 18), ("effort", 6), ("block", 5), ("secs", 6),
-           ("input", 9), ("cached", 9), ("output", 7), ("cost", 7), ("tools", 5), ("check", 5), ("guard", 5)]
+           ("input", 9), ("cached", 9), ("output", 7), ("cost", 7), ("tools", 5), ("lines", 9), ("lever", 6),
+           ("check", 5), ("guard", 5)]
 
 
 def row(e):
     r = e.get("result") or {}
     cost = r.get("cost_usd")
     check = {True: "pass", False: "fail", None: "-"}[e.get("check_passed")]
+    size, lever = e.get("size") or {}, leverage(e)
+    lines = f"+{size['lines_added']}/-{size['lines_removed']}" if "lines_added" in size else "-"
     values = [e["id"], e["harness"], e["model"], e["effort"], "on" if e.get("read_block") else "off",
               r.get("secs", "-"), r.get("input_tokens", "-"), r.get("cached_tokens", "-"),
               r.get("output_tokens", "-"), "-" if cost is None else f"{cost:.3f}", r.get("tool_calls", "-"),
-              check, len(e.get("guard") or [])]
+              lines, "-" if lever is None else f"{lever:.1f}x", check, len(e.get("guard") or [])]
     return "  ".join(str(v).ljust(w) for v, (_, w) in zip(values, COLUMNS))
 
 

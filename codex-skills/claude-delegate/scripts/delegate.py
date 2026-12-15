@@ -217,13 +217,14 @@ def execute(a, spec, prompt, cwd, ledger_root, unit_scope, check, replay_of=None
     entry = ledger.new_entry("claude", a.tier, spec, read_only=a.read_only, base=ledger.head(cwd),
                              handoff=None if a.no_handoff else ledger.save_handoff(ledger_root, prompt),
                              scope=unit_scope, read_block=not a.no_read_block, check=check, replay_of=replay_of)
-    before = scoping.snapshot(cwd) if unit_scope else None
+    before = scoping.snapshot(cwd)
     started = time.monotonic()
     proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     result = parse_stream(proc.stdout)
     text = result.pop("text")
     result.update({"exit": proc.returncode, "secs": round(time.monotonic() - started, 1)})
     entry["result"] = result
+    entry["size"] = {"handoff_chars": len(prompt), **ledger.written(cwd, scoping.run_changed(cwd, before))}
     if unit_scope:
         entry["guard"] = scoping.guard(cwd, unit_scope, before)
     if check:

@@ -12,6 +12,27 @@ Readings that set the tier table in `SKILL.md` and `DEFAULT_TIERS` in [scripts/d
 
 The Intelligence Index is a general composite, not a coding score. Artificial Analysis shows Terminal-Bench, FrontierCode and SciCode per model at one effort only, so the per-effort comparison rests on the general index. The tables of Terminal-Bench (`tbench.ai`), SWE-bench and LMArena render in the browser and could not be read without one.
 
+## 2026-12-15: a field run of the OpenCode tiers
+
+Source: one task in a desktop app, split in two units and run on the default OpenCode tiers, with Claude (Opus) planning, reviewing and taking screenshots. Figures as the session reported them; Claude's token counts are estimates.
+
+| | Unit 1: theme and a window marker | Unit 2: a settings page redesign |
+| --- | --- | --- |
+| Tier, model | `easy`, `opencode/hy4-flash-free` | `hard`, `opencode/deepseek-v4.1-flash-free` |
+| Engine tokens | 56k input, 1.5M cached, 15k output | 133k input, 5.3M cached, 59k output |
+| Time, cost | 4.4 min, $0 | 6.9 min, $0 |
+| Handoff | about 1k tokens | about 3.2k tokens |
+| Code written | about 40 lines | about 180 lines added, 130 removed |
+| Claude's rework | none | 6 visual fixes, found in screenshots |
+
+Readings:
+
+- Claude's output saved: none on unit 1 (the handoff was as long as the code), about 5–7k tokens on unit 2. Running, reading the diff back (about 12k input tokens), committing and taking screenshots again added about 8 round trips, each rereading the context; the saving was spent. The engines took 11 min against an estimated 4–5 min for Claude to write the code.
+- The engines followed the spec closely. The two blocking bugs the review found were gaps in the handoff: a prefix match (`startsWith("#settings")`) that also caught other routes starting with `settings-`, and switches specified with no id or label, so with no accessible name.
+- Most of the cost was review: about 430k subagent tokens over six deep (Opus) reviews, over five times what the engines used without cache. Several were deep because of the paths they touched (a release line in the metainfo, one constant), not because of risk.
+
+Decision: no change of model. Added "When to delegate" to `SKILL.md` (code about ten times the handoff, a command as the check, no visual loop), an edge-case section to the handoff template, review sized to risk rather than paths, and the `lever` column in the ledger, so the next reading of this kind comes from the ledger rather than from estimates.
+
 ## 2026-12-12
 
 Source: Artificial Analysis per-model pages, read 2026-12-12: `gpt-6-3-astra`, `gpt-6-2-astra`, `gpt-6-astra`, `gpt-6-2-sol`, `gpt-6-1-sol`, `gpt-6-sol`, `gpt-6-1-terra`, `gpt-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-5-6-luna`. Every page but `gpt-6-3-astra`, `gpt-6-2-sol`, `gpt-6-1-terra` and `gpt-6-luna` is marked deprecated. Benchmarks rerun every 6 hours (every 18 for deprecated models).

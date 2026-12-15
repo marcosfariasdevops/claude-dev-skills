@@ -116,6 +116,7 @@ class GuardTest(unittest.TestCase):
         with open(os.path.join(root, "README.md"), "w", encoding="utf-8") as fh:
             fh.write("touched by the run")
         self.assertEqual(scope.guard(root, scope.Scope(write=["app"]), before), ["README.md"])
+        self.assertEqual(scope.run_changed(root, before), ["README.md"])
 
     def test_read_only_unit_may_change_nothing(self):
         root = git_repo(FILES)

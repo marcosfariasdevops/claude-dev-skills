@@ -255,6 +255,8 @@ class ScopedRunTest(unittest.TestCase):
         self.assertEqual(entry["result"]["cached_tokens"], 80)
         self.assertEqual(entry["result"]["tool_calls"], 1)
         self.assertEqual(entry["result"]["session_id"], "t1")
+        self.assertEqual(entry["size"]["handoff_chars"], len("add a thing"))
+        self.assertGreater(entry["size"]["chars_added"], 0)
 
     def test_write_outside_scope_fails_the_unit(self):
         code, _, err = self.run_unit(["--write", "app"], touch="core/Core.kt")
