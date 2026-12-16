@@ -24,7 +24,7 @@ Skills that need Claude Code itself (subagents, its plugins), in `claude-skills/
 | Skill | What it does |
 | --- | --- |
 | `parallel-issues` | Works several issues at once with subagents: plans waves with no shared file, asks design questions up front, one worktree and pull request per unit, one CI watcher for all of them. |
-| `delegate` | `/delegate`: Claude plans, writes the handoff and reviews; an engine implements, `opencode` (the free models of the OpenCode account, the default) or `codex` (`--engine codex`). Picks the model from the task's tier (easy, medium, hard), leaving reasoning and design with Claude, runs it in its own worktree, held to the paths the unit may write and read, and escalates a failed unit one tier up. Records every run in a ledger in the repository, so the same task can be rerun with other settings and compared. |
+| `delegate` | `/delegate`: Claude manages the work, an engine does it: `opencode` (free or subscription models, chosen per tier by a routing profile such as free, go or go-plus) or `codex`. The engine explores and reports in a fixed short form, implements in the same session, runs the unit's check and fixes its own failures, gets past rate limits, timeouts and used-up models, has `hard` units reviewed in a fresh session, and commits a passed unit with `AI-*` trailers, held to the paths it may write and read. Runs in the foreground, as background jobs or as batches over dependencies; Claude gets a few lines back. Every run goes to a ledger in the repository, and `history.py` joins it with git history for per-model rework and cost. |
 
 ## Codex skills
 
