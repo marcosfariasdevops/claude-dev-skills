@@ -680,6 +680,13 @@ class CommitTest(unittest.TestCase):
         self.assertEqual(msg.count("Co-authored-by: GLM <glm@example.org>"), 1)
         self.assertIn("AI-Attempts: 2", msg)
 
+    def test_fixes_adds_a_trailer(self):
+        self.git("checkout", "-q", "-b", "fix/3")
+        code, _, _ = self.case.run_unit(["--write", "app", "--commit", "fix: x", "--fixes", "d-old"],
+                                        touch="app/Main.kt")
+        self.assertEqual(code, 0)
+        self.assertIn("Fixes-Delegation: d-old", self.git("log", "-1", "--format=%B"))
+
     def test_trailers_flag_prints_them_for_a_manual_commit(self):
         self.case.run_unit(["--write", "app"], touch="app/Main.kt")
         entry = ledger.entries(self.root)[0]
