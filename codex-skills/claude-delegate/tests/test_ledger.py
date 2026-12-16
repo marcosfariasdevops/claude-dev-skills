@@ -91,7 +91,15 @@ class LedgerTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(ledger.main(["--cwd", self.root, "show", e["id"], "--check"]), 1)
         with open(os.path.join(self.root, ".agent-delegate", ".gitignore"), encoding="utf-8") as fh:
-            self.assertEqual(fh.read(), "runs/\n")
+            self.assertEqual(fh.read(), "runs/\nhandoffs/\n")
+
+    def test_handoff_is_ignored_and_an_old_gitignore_gains_handoffs(self):
+        os.makedirs(os.path.join(self.root, ".agent-delegate"))
+        with open(os.path.join(self.root, ".agent-delegate", ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write("runs/\n")
+        ledger.save_handoff(self.root, "plan")
+        with open(os.path.join(self.root, ".agent-delegate", ".gitignore"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "runs/\nhandoffs/\n")
 
     def test_compare_prints_a_table(self):
         e = self.entry("abc")

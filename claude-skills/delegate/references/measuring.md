@@ -2,7 +2,7 @@
 
 What each run records, how to read a run back, and how to tell whether delegating paid.
 
-Every foreground run is recorded in `.agent-delegate/ledger.jsonl` in the repository: harness, model, effort, scope, read block, base commit, the handoff's hash, tokens, time, tool calls, and the guard's and the check's verdicts, and the run's size: the handoff's characters against the lines and characters the run wrote. `ledger.py list` shows their ratio as `lever`, the characters of code written per character of handoff. The handoff itself is kept in `.agent-delegate/handoffs/<sha256>.md` (`--no-handoff` records the run without it; the repository may be public). Commit both with the unit. To compare settings on the same task:
+Every foreground run is recorded in `.agent-delegate/ledger.jsonl` in the repository: harness, model, effort, scope, read block, base commit, the handoff's hash, tokens, time, tool calls, and the guard's and the check's verdicts, and the run's size: the handoff's characters against the lines and characters the run wrote. `ledger.py list` shows their ratio as `lever`, the characters of code written per character of handoff. The handoff itself is kept in `.agent-delegate/handoffs/<sha256>.md` on this machine only: `.agent-delegate/.gitignore` keeps `handoffs/` and `runs/` out of git, since a handoff can quote plans that must not reach a public history (`--no-handoff` records the run without keeping it). The unit's commit carries the ledger line, which names the handoff by its hash. To compare settings on the same task:
 
 ```sh
 python3 scripts/delegate.py --replay <id> [--model <m>] [--effort <e>] [--no-read-block] [--setup "npm ci"]
