@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledger  # noqa: E402
@@ -102,6 +103,83 @@ def load_tiers(path, engine="codex"):
         if engine == "codex" and spec.get("effort") not in EFFORTS:
             raise ValueError(f"tier {name}: effort {spec.get('effort')!r} is not one of {sorted(EFFORTS)}")
     return tiers
+
+
+BILLING = {"free", "flat", "metered"}
+TIER_NAMES = ORDER + ["explore"]
+
+
+def routing_path(env=None, home=None):
+    env = os.environ if env is None else env
+    if env.get("DELEGATE_ROUTING"):
+        return env["DELEGATE_ROUTING"]
+    return os.path.join(home or os.path.expanduser("~"), ".config", "delegate", "routing.toml")
+
+
+def route_entry(item, providers, where):
+    """One model of a profile: "provider:model" or {provider, model, effort}, with its provider's engine and billing."""
+    if isinstance(item, str):
+        provider, _, model = item.partition(":")
+        effort = None
+    else:
+        provider, model, effort = item.get("provider", ""), item.get("model", ""), item.get("effort")
+    if not model:
+        raise ValueError(f"{where}: {item!r} names no model; write \"provider:model\"")
+    if "<" in model:
+        raise ValueError(f"{where}: {model!r} is a placeholder; fill in a model the account lists")
+    if provider not in providers:
+        raise ValueError(f"{where}: unknown provider {provider!r}; add it under [providers.{provider}]")
+    p = providers[provider]
+    if p.get("engine") not in ENGINES:
+        raise ValueError(f"provider {provider}: engine {p.get('engine')!r} is not one of {', '.join(ENGINES)}")
+    if p.get("billing") not in BILLING:
+        raise ValueError(f"provider {provider}: billing {p.get('billing')!r} is not one of {', '.join(sorted(BILLING))}")
+    if p["engine"] == "codex":
+        effort = effort or "medium"
+        if effort not in EFFORTS:
+            raise ValueError(f"{where}: effort {effort!r} is not one of {sorted(EFFORTS)}")
+    return {"model": model, "effort": effort, "engine": p["engine"], "provider": provider, "billing": p["billing"]}
+
+
+def load_routing(path, plan=None, env=None):
+    """(profile name, {tier: spec}) from a routing file.
+
+    Providers say which engine runs a model and how it is billed (free, flat: a subscription, metered: per token);
+    a profile maps each tier to an ordered list of models, the first one used, the others its fallbacks.
+    """
+    env = os.environ if env is None else env
+    with open(path, "rb") as fh:
+        data = tomllib.load(fh)
+    name = plan or env.get("DELEGATE_PLAN") or data.get("active")
+    profiles = data.get("profiles") or {}
+    if not name:
+        raise ValueError(f"{path}: no active profile; set active, DELEGATE_PLAN or --plan")
+    if name not in profiles:
+        raise ValueError(f"{path}: no profile {name!r}; profiles: {', '.join(sorted(profiles)) or 'none'}")
+    tiers = {}
+    for tier, items in profiles[name].items():
+        if tier not in TIER_NAMES:
+            raise ValueError(f"profile {name}: unknown tier {tier!r}; use {', '.join(TIER_NAMES)}")
+        items = items if isinstance(items, list) else [items]
+        specs = [route_entry(item, data.get("providers") or {}, f"profile {name}, tier {tier}") for item in items]
+        if not specs:
+            raise ValueError(f"profile {name}, tier {tier}: no model")
+        # why: a fallback continues the same engine session, which cannot move to another engine
+        if len({s["engine"] for s in specs}) > 1:
+            raise ValueError(f"profile {name}, tier {tier}: all models of a tier must run on one engine")
+        tiers[tier] = {**specs[0], "fallback": [s["model"] for s in specs[1:]],
+                       "fallback_billing": [s["billing"] for s in specs[1:]]}
+    return name, tiers
+
+
+def check_billing(spec, allow_paid=False):
+    """Only free and subscription (flat) models run on their own; per-token (metered) ones need --allow-paid."""
+    if "billing" not in spec:
+        return
+    for model, billing in [(spec["model"], spec["billing"])] + list(zip(spec.get("fallback") or [],
+                                                                        spec.get("fallback_billing") or [])):
+        if billing == "metered" and not allow_paid:
+            raise ValueError(f"{model} is billed per token ({spec.get('provider')}); pass --allow-paid to use it")
 
 
 def check_free(spec):
@@ -513,7 +591,9 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     if a.engine == "opencode":
         if a.background:
             raise ValueError("--background is for the Codex engine only")
-        if not a.allow_paid:
+        if "billing" in spec:
+            check_billing(spec, a.allow_paid)
+        elif not a.allow_paid:
             for model in [spec["model"]] + list(spec.get("fallback") or []):
                 check_free({"model": model})
         opencode = os.environ.get("OPENCODE_BIN") or shutil.which("opencode")
@@ -551,6 +631,7 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
                   file=sys.stderr)
             return 3
         a.codex = a.codex or "codex"
+        check_billing(spec, a.allow_paid)
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
 
         def build(model_spec, message, thread=None):
@@ -571,7 +652,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
                              scope=unit_scope, read_block=not a.no_read_block, check=check, replay_of=replay_of)
     entry.update({"status": None, "attempts": 0, "kind": "explore" if explore else "change",
                   "continues": getattr(a, "continue_from", None), "rounds": 0, "retries": 0,
-                  "models": [spec["model"]]})
+                  "models": [spec["model"]], "plan": getattr(a, "plan_name", None),
+                  "provider": spec.get("provider")})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
@@ -745,7 +827,7 @@ def continued_entry(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("tier", nargs="?", choices=ORDER)
+    p.add_argument("tier", nargs="?", choices=TIER_NAMES)
     p.add_argument("--prompt-file", help="the handoff prompt")
     p.add_argument("--cwd", default=os.getcwd(), help="the worktree Codex works in")
     p.add_argument("--read-only", action="store_true", help="no edits: diagnosis, research, review")
@@ -780,7 +862,8 @@ def main(argv=None):
     p.add_argument("--setup", metavar="CMD", help="with --replay: prepare the fresh worktree first (e.g. npm ci)")
     p.add_argument("--model", help="override the tier's model")
     p.add_argument("--effort", choices=sorted(EFFORTS), help="codex: override the tier's effort")
-    p.add_argument("--tiers", help="JSON file overriding the tier table")
+    p.add_argument("--tiers", help="JSON file overriding the tier table (ignores the routing file)")
+    p.add_argument("--plan", help="the routing profile to use (else $DELEGATE_PLAN, else the file's active)")
     p.add_argument("--dry-run", action="store_true", help="print the command, run nothing")
     p.add_argument("--show-tiers", action="store_true", help="print the tier table in effect")
     p.add_argument("--next", metavar="TIER", choices=ORDER, help="print the tier above TIER")
@@ -794,9 +877,25 @@ def main(argv=None):
             a.tier = a.tier or continued["tier"]
             a.engine = continued["harness"]
             a.model = a.model or continued["model"]
+        routing = None
+        if not a.tiers and not a.replay and os.path.isfile(routing_path()):
+            a.plan_name, routing = load_routing(routing_path(), a.plan)
+        elif a.plan:
+            raise ValueError(f"--plan needs a routing file ({routing_path()})")
+        if a.explore and not a.tier:
+            a.tier = "explore" if routing and "explore" in routing else "easy"
+        if routing and not a.show_tiers:
+            tier = a.tier or "easy"
+            if tier not in routing:
+                raise ValueError(f"profile {a.plan_name} has no tier {tier}")
+            if a.engine and a.engine != routing[tier]["engine"]:
+                raise ValueError(f"profile {a.plan_name} runs tier {tier} on {routing[tier]['engine']}, not {a.engine}")
+            a.engine = routing[tier]["engine"]
         if not a.replay:
             a.engine = a.engine or default_engine()
-        tiers = load_tiers(tiers_path(a.tiers), a.engine) if a.engine else None
+        tiers = routing or (load_tiers(tiers_path(a.tiers), a.engine) if a.engine else None)
+        if a.tier == "explore" and not routing:
+            raise ValueError("tier explore needs a routing profile; use easy, medium or hard")
     except (ValueError, json.JSONDecodeError) as e:
         print(f"{NAME}: {e}", file=sys.stderr)
         return 2
@@ -804,7 +903,7 @@ def main(argv=None):
         print("\n".join(free_models(os.environ.get("OPENCODE_BIN") or "opencode")))
         return 0
     if a.show_tiers:
-        print(json.dumps(tiers, indent=2))
+        print(json.dumps({"plan": a.plan_name, "tiers": tiers} if routing else tiers, indent=2))
         return 0
     if a.next:
         up = escalate(a.next)
