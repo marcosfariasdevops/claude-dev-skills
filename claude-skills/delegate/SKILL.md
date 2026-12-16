@@ -64,7 +64,7 @@ python3 scripts/ledger.py list
 python3 scripts/ledger.py stats
 ```
 
-`stats` groups the runs by engine, model and tier: units, passed, passed on the first round, sent back to Claude, mean rounds. `python3 scripts/claude_usage.py --since <start> [--until <end>]` estimates what the orchestrating session itself spent in that window, from its Claude Code transcript and its subagents, and divides it by the units that passed: the figure to lower.
+`stats` groups the runs by engine, model and tier: units, passed, passed on the first round, sent back to Claude, mean rounds. `python3 scripts/claude_usage.py --since <start> [--until <end>]` estimates what the orchestrating session itself spent in that window, from its Claude Code transcript and its subagents, and divides it by the units that passed: the figure to lower. `python3 scripts/history.py stats` joins the ledger with git history, per model and tier: units, passed, first try, sent back to Claude, landed, reverted, fixed, suspected, tokens and cost per passed unit. Reverted (`This reverts commit …`) and fixed (a `Fixes-Delegation: <id>` trailer, which `--fixes <id>` or a contract's `fixes` adds) are confirmed. Suspected is a later `fix:` commit on a file the unit changed: a lead to check, never counted as the model's failure. `history.py show <id>` lists one delegation's commits and what came after. Compare models within a tier, not across tiers.
 
 `--replay` runs the recorded handoff again in a temporary worktree at its base commit, with the top-level ignored files (`local.properties`, `.env.local`) copied in and `--setup` run first, and records the new run with `replay_of`. The other delegate skill writes the same ledger, so `compare` lines up both harnesses on one task.
 

@@ -207,6 +207,7 @@ def trailers(entry, orchestrator=None, identities=None):
         out.append(("AI-Reviewer", entry["reviewer"]))
     out += [("AI-Delegation-ID", entry["id"]), ("AI-Attempts", str(entry.get("attempts", 1))),
             ("AI-Validation", ledger.status(entry))]
+    out += [("Fixes-Delegation", d) for d in entry.get("fixes") or []]
     return out
 
 
@@ -797,7 +798,7 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
                   "continues": getattr(a, "continue_from", None), "rounds": 0, "retries": 0,
                   "models": [spec["model"]], "plan": getattr(a, "plan_name", None),
                   "provider": spec.get("provider"), "unit": getattr(a, "unit_id", None),
-                  "job": os.environ.get("DELEGATE_JOB")})
+                  "job": os.environ.get("DELEGATE_JOB"), "fixes": getattr(a, "fixes", None) or []})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
@@ -1022,7 +1023,7 @@ def continued_entry(a):
     return entry
 
 
-UNIT_KEYS = {"id", "goal", "tier", "engine", "model", "effort", "plan", "handoff", "handoff_file", "explore",
+UNIT_KEYS = {"id", "goal", "fixes", "tier", "engine", "model", "effort", "plan", "handoff", "handoff_file", "explore",
              "read_only", "continue", "scope", "write", "read", "check", "depends_on", "max_attempts", "timeout",
              "review", "commit", "commit_body", "cwd", "on_fail"}
 
@@ -1056,7 +1057,7 @@ def unit_argv(unit, path, prompt_file):
                       ("commit_body", "--commit-body")):
         if unit.get(key) is not None:
             argv += [flag, str(unit[key])]
-    for key, flag in (("write", "--write"), ("read", "--read")):
+    for key, flag in (("write", "--write"), ("read", "--read"), ("fixes", "--fixes")):
         for value in unit.get(key) or []:
             argv += [flag, value]
     for key, flag in (("explore", "--explore"), ("read_only", "--read-only")):
@@ -1342,6 +1343,8 @@ def main(argv=None, unit_id=None):
     p.add_argument("--commit", metavar="SUBJECT",
                    help="when the unit passes, commit its changes and ledger line on the current (unit) branch")
     p.add_argument("--commit-body", metavar="TEXT", help="with --commit: the message body (e.g. Refs #n)")
+    p.add_argument("--fixes", action="append", default=[], metavar="ID",
+                   help="this unit fixes the work of that delegation: a Fixes-Delegation trailer (repeatable)")
     p.add_argument("--orchestrator", default=os.environ.get("DELEGATE_ORCHESTRATOR"),
                    help="who planned the unit, for the AI-Orchestrator trailer (else $DELEGATE_ORCHESTRATOR)")
     p.add_argument("--trailers", dest="trailers_of", metavar="ID",
