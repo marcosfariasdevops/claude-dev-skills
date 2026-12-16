@@ -240,9 +240,13 @@ def sandbox_prefix(cwd, plan, write=True, home=None, bwrap="bwrap", tmp=True):
     return cmd
 
 
-def opencode_command(opencode, spec, prompt, cwd, write=True, plan=None, sandbox=True, bwrap="bwrap"):
-    """The opencode run argv, inside bubblewrap unless the sandbox is off; the handoff goes last."""
-    cmd = [opencode, "run", "--standalone", "--auto", "--format", "json", "--archived", "-m", spec["model"], prompt]
+def opencode_command(opencode, spec, prompt, cwd, write=True, plan=None, sandbox=True, bwrap="bwrap", session=None):
+    """The opencode run argv, inside bubblewrap unless the sandbox is off; the handoff goes last.
+
+    With a session, the run continues that session (a fix round) instead of starting one.
+    """
+    cmd = [opencode, "run", "--standalone", "--auto", "--format", "json", "--archived", "-m", spec["model"]]
+    cmd += (["-s", session] if session else []) + [prompt]
     return (sandbox_prefix(cwd, plan, write, bwrap=bwrap) + cmd) if sandbox else cmd
 
 
@@ -271,14 +275,129 @@ def parse_opencode_events(stdout):
     return {**usage, "cost_usd": cost, "turns": turns, "tool_calls": tools, "session_id": session, "text": text}
 
 
+def codex_resume(cmd, session, prompt):
+    """codex exec resume with the settings of the first run's argv: same model, effort, profile and check server.
+
+    resume takes no -C (it runs in the process's directory) and no -s, so the sandbox mode goes in as config.
+    """
+    out, rest, i = cmd[:2] + ["resume"], cmd[2:-1], 0
+    while i < len(rest):
+        if rest[i] == "-C":
+            i += 2
+            continue
+        if rest[i] == "-s":
+            out += ["-c", f"sandbox_mode={toml(rest[i + 1])}"]
+            i += 2
+            continue
+        out.append(rest[i])
+        i += 1
+    return out + [session, prompt]
+
+
+# why: build and test tools print errors in many shapes; these catch most of them, and the tail catches the rest
+ERROR_LINE = re.compile(r"error|fail|exception|traceback|assert|panic|cannot|unresolved|undefined|expected"
+                        r"|^\s*at |:\d+(:\d+)?[:)]", re.IGNORECASE)
+
+
+def filter_check(output, tail=30, limit=4000):
+    """The part of a check's output worth sending back: error-looking lines, then the last lines, no repeats."""
+    lines = output.splitlines()
+    keep, seen = [], set()
+    for line in [x for x in lines[:-tail] if ERROR_LINE.search(x)] + lines[-tail:]:
+        if line.strip() and line not in seen:
+            seen.add(line)
+            keep.append(line)
+    text = "\n".join(keep)
+    return text if len(text) <= limit else "...\n" + text[-limit:]
+
+
+def failure_signature(output):
+    """A hash of the error lines with numbers masked, so the same failure in another round matches."""
+    errors = [re.sub(r"\d+", "#", x.strip()) for x in output.splitlines() if ERROR_LINE.search(x)]
+    return ledger.digest("\n".join(errors or output.splitlines()[-5:]))[:16]
+
+
+def fix_prompt(check, filtered, attempt, max_attempts):
+    return (f"The check `{check}` failed after your changes (attempt {attempt} of {max_attempts}). "
+            "Find the cause and fix it, within the same scope and rules as before, then report as before.\n\n"
+            f"Check output, filtered:\n```\n{filtered}\n```\n")
+
+
+def diff_of(root, paths):
+    """The run's changes as one patch: tracked paths against HEAD, new files whole."""
+    if not paths:
+        return ""
+    git = ["git", "-C", root, "-c", "core.quotepath=off"]
+    tracked = [p for p in subprocess.run(git + ["ls-files", "-z", "--", *paths], capture_output=True,
+                                         text=True).stdout.split("\0") if p]
+    out = subprocess.run(git + ["diff", "--no-color", "--no-ext-diff", "HEAD", "--", *tracked], capture_output=True,
+                         text=True, errors="replace").stdout if tracked else ""
+    for rel in sorted(set(paths) - set(tracked)):
+        if os.path.isfile(os.path.join(root, rel)):
+            out += subprocess.run(git + ["diff", "--no-color", "--no-index", "--", "/dev/null", rel], cwd=root,
+                                  capture_output=True, text=True, errors="replace").stdout
+    return out
+
+
+def diff_stat(patch):
+    """[(path, added, removed)] from a patch."""
+    stats, current = [], None
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            current = [line.rsplit(" b/", 1)[-1], 0, 0]
+            stats.append(current)
+        elif current and line.startswith("+") and not line.startswith("+++"):
+            current[1] += 1
+        elif current and line.startswith("-") and not line.startswith("---"):
+            current[2] += 1
+    return [tuple(s) for s in stats]
+
+
+def summary(entry, patch, text, run_path, full=False, report_lines=10, files=15):
+    """The compact result the orchestrator reads; the artifacts hold the rest."""
+    r, state = entry["result"], ledger.status(entry)
+    effort = f"/{entry['effort']}" if entry.get("effort") else ""
+    out = [f"status: {state} after {entry.get('attempts', 1)} attempt(s)"
+           + ("" if state in ledger.OK else " - needs Claude"),
+           f"run: {entry['id']}  {entry['harness']} {entry['model']}{effort}  tier {entry['tier']}  {r.get('secs')}s  "
+           f"tokens in {r.get('input_tokens')} cached {r.get('cached_tokens')} out {r.get('output_tokens')}"]
+    if entry.get("check"):
+        out.append(f"check: {'pass' if entry.get('check_passed') else 'fail'}  {entry['check']}")
+    if entry.get("scope"):
+        out.append("guard: " + ("ok" if not entry.get("guard") else "outside the scope: " + ", ".join(entry["guard"])))
+    stat = diff_stat(patch)
+    shown = ", ".join(f"{p} +{a}/-{d}" for p, a, d in stat[:files])
+    out.append("changed: " + (shown + (f" and {len(stat) - files} more" if len(stat) > files else "") if stat
+                              else "nothing"))
+    lines = text.strip().splitlines()
+    if full or len(lines) <= report_lines:
+        body = lines
+    else:
+        body = [x[:200] for x in lines[:report_lines]] + [f"... {len(lines) - report_lines} more lines in report.md"]
+    out.append("report:")
+    out += ["  " + x for x in body] or ["  (none)"]
+    out.append(f"artifacts: {run_path}  (ledger.py show {entry['id']} --diff | --log | --check | --report)")
+    return "\n".join(out)
+
+
+def add_usage(totals, r):
+    for k in ("input_tokens", "cached_tokens", "output_tokens", "tool_calls"):
+        totals[k] += r.get(k) or 0
+    for k in ("cost_usd", "turns"):
+        if r.get(k) is not None:
+            totals[k] = (totals[k] or 0) + r[k]
+
+
 def free_models(opencode="opencode"):
     out = subprocess.run([opencode, "models"], capture_output=True, text=True).stdout
     return [m for m in out.split() if is_free(m)]
 
 
 def run_check(cwd, command):
-    """The check once more, outside any sandbox, for the ledger's verdict."""
-    return subprocess.run(command, shell=True, cwd=cwd, capture_output=True).returncode == 0
+    """The check, outside any sandbox: whether it passed, and its output (stdout and stderr together)."""
+    proc = subprocess.run(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace", stdin=subprocess.DEVNULL)
+    return proc.returncode == 0, proc.stdout
 
 
 def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, replay_of=None):
@@ -301,6 +420,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
         cmd = opencode_command(opencode or "opencode", spec, prompt, cwd, write=write, plan=plan,
                                sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap")
+
+        def resume(session, message):
+            return opencode_command(opencode or "opencode", spec, message, cwd, write=write, plan=plan,
+                                    sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap", session=session)
         parse = parse_opencode_events
     elif a.background:
         if unit_scope or check:
@@ -324,6 +447,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         a.codex = a.codex or "codex"
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
         cmd = exec_command(a.codex, spec, prompt, cwd, write=write, plan=plan, check=check)
+        first = cmd
+
+        def resume(session, message):
+            return codex_resume(first, session, message)
         parse = parse_events
     if a.dry_run:
         print(" ".join(cmd[:-1] + ["<handoff>"]))
@@ -335,33 +462,75 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     entry = ledger.new_entry(a.engine, a.tier, spec, read_only=a.read_only, base=ledger.head(cwd),
                              handoff=None if a.no_handoff else ledger.save_handoff(ledger_root, prompt),
                              scope=unit_scope, read_block=not a.no_read_block, check=check, replay_of=replay_of)
+    entry.update({"status": None, "attempts": 0})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    result = parse(proc.stdout)
-    text = result.pop("text")
-    result.update({"exit": proc.returncode, "secs": round(time.monotonic() - started, 1)})
-    entry["result"] = result
-    entry["size"] = {"handoff_chars": len(prompt), **ledger.written(cwd, scoping.run_changed(cwd, before))}
-    if unit_scope:
-        entry["guard"] = scoping.guard(cwd, unit_scope, before)
-    if check:
-        entry["check_passed"] = run_check(cwd, check)
+    totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
+              "tool_calls": 0}
+    events, stderr, check_log, text, session, seen = [], "", "", "", None, set()
+    max_attempts = max(1, a.max_attempts)
+    # why: a failed check goes back to the same engine session, so the orchestrator is not in the fix loop
+    for attempt in range(1, max_attempts + 1):
+        entry["attempts"] = attempt
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        events.append(proc.stdout)
+        stderr += proc.stderr
+        result = parse(proc.stdout)
+        text, session = result.pop("text") or text, result.get("session_id") or session
+        add_usage(totals, result)
+        entry["guard"] = scoping.guard(cwd, unit_scope, before) if unit_scope else []
+        if proc.returncode:
+            entry["status"] = "engine_error"
+            break
+        if entry["guard"]:
+            entry["status"] = "scope_breach"
+            break
+        if not check:
+            entry["status"] = "unchecked"
+            break
+        passed, output = run_check(cwd, check)
+        check_log += f"$ {check}    # attempt {attempt}\n{output}\n"
+        entry["check_passed"] = passed
+        if passed:
+            entry["status"] = "passed"
+            break
+        signature = failure_signature(output)
+        if signature in seen:
+            entry["status"] = "no_progress"
+            break
+        seen.add(signature)
+        if attempt == max_attempts or not session:
+            entry["status"] = "check_failed"
+            break
+        cmd = resume(session, fix_prompt(check, filter_check(output), attempt, max_attempts))
+    totals.update({"exit": proc.returncode, "secs": round(time.monotonic() - started, 1), "session_id": session})
+    entry["result"] = totals
+    changed = scoping.run_changed(cwd, before)
+    entry["size"] = {"handoff_chars": len(prompt), **ledger.written(cwd, changed)}
+    patch = diff_of(cwd, changed)
+    rid = entry["id"]
+    ledger.save_artifact(ledger_root, rid, "events.jsonl", "".join(events))
+    ledger.save_artifact(ledger_root, rid, "report.md", text)
+    ledger.save_artifact(ledger_root, rid, "diff.patch", patch)
+    if check_log:
+        ledger.save_artifact(ledger_root, rid, "check.log", check_log)
+    if stderr:
+        ledger.save_artifact(ledger_root, rid, "stderr.log", stderr)
     path = ledger.record(ledger_root, entry)
     if a.json:
         print(json.dumps({**entry, "text": text}, indent=2, sort_keys=True))
     else:
-        print(text)
+        print(summary(entry, patch, text, os.path.relpath(ledger.run_dir(ledger_root, rid), ledger_root), full=a.full))
         if proc.returncode and proc.stderr:
-            print(proc.stderr[-4000:], file=sys.stderr)
-    print(f"{NAME}: ledger entry {entry['id']} in {os.path.relpath(path, ledger_root)}", file=sys.stderr)
+            print(proc.stderr[-2000:], file=sys.stderr)
+    print(f"{NAME}: ledger entry {rid} in {os.path.relpath(path, ledger_root)}", file=sys.stderr)
     if proc.returncode:
         return proc.returncode
     if entry["guard"]:
         print(f"{NAME}: changed outside the write scope: " + ", ".join(entry["guard"]), file=sys.stderr)
         return 4
     if entry["check_passed"] is False:
-        print(f"{NAME}: the check failed: {check}", file=sys.stderr)
+        print(f"{NAME}: the check failed ({entry['status']}): {check}", file=sys.stderr)
         return 5
     return 0
 
@@ -421,6 +590,9 @@ def main(argv=None):
                    help="a path the unit may read besides its write paths (repeatable)")
     p.add_argument("--no-read-block", action="store_true", help="with a scope, let the unit read the whole repository")
     p.add_argument("--check", metavar="CMD", help="the unit's check, offered as the run_check tool and run after")
+    p.add_argument("--max-attempts", type=int, default=3, metavar="N",
+                   help="with a check: rounds in the same engine session, the first run included (default 3)")
+    p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
     p.add_argument("--replay", metavar="ID", help="run a ledger entry's handoff again at its base commit")
