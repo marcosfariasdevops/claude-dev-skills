@@ -13,6 +13,7 @@ defaults below are overridden per engine and tier by a JSON file (--tiers, else
 $DELEGATE_TIERS, else ~/.config/delegate/tiers.json) shaped like ENGINE_TIERS.
 """
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -1128,6 +1129,128 @@ def run_unit(path, extra):
             os.unlink(path)
 
 
+def batch_files(paths):
+    """The unit files of a batch: files as given, directories by their *.toml."""
+    files = []
+    for path in paths:
+        if os.path.isdir(path):
+            files += sorted(os.path.join(path, f) for f in os.listdir(path) if f.endswith(".toml"))
+        else:
+            files.append(path)
+    return files
+
+
+def batch_plan(files, cwd):
+    """Units by id, in an order that puts every unit after the ones it depends on; refuses gaps and cycles."""
+    units = {}
+    for path in files:
+        unit = load_unit(path)
+        if unit["id"] in units:
+            raise ValueError(f"unit {unit['id']} is in {units[unit['id']]['path']} and {path}")
+        here = os.path.dirname(os.path.abspath(path))
+        unit.update(path=os.path.abspath(path),
+                    tree=os.path.normpath(os.path.join(here, unit["cwd"])) if unit.get("cwd") else os.path.abspath(cwd))
+        units[unit["id"]] = unit
+    for unit in units.values():
+        for dep in unit.get("depends_on") or []:
+            if dep not in units:
+                raise ValueError(f"unit {unit['id']} depends on {dep}, which is not in the batch")
+    order, done = [], set()
+    while len(order) < len(units):
+        ready = [u for u in units if u not in done and set(units[u].get("depends_on") or []) <= done]
+        if not ready:
+            left = sorted(set(units) - done)
+            raise ValueError(f"the batch has a dependency cycle among {', '.join(left)}")
+        for u in ready:
+            order.append(u)
+            done.add(u)
+    return units, order
+
+
+def write_paths(unit):
+    """The unit's write paths, or None for a named scope or none (the whole tree)."""
+    return [p.strip("/") for p in unit.get("write") or []] or None
+
+
+def clash(a, b):
+    """Whether two units may not run at once: the same working tree, or write paths that overlap."""
+    if a["tree"] == b["tree"]:
+        return True
+    pa, pb = write_paths(a), write_paths(b)
+    if pa is None or pb is None:
+        return False
+    # why: in separate trees overlapping writes still conflict when the branches merge; run them one after the other
+    return any(x == y or x.startswith(y + "/") or y.startswith(x + "/") for x in pa for y in pb)
+
+
+def batch_flags(raw):
+    """The flags a batch passes on to each unit: all but its own (--batch and its paths, --parallel, --cwd)."""
+    out, i = [], 0
+    while i < len(raw):
+        if raw[i] == "--batch":
+            i += 1
+            while i < len(raw) and not raw[i].startswith("--"):
+                i += 1
+        elif raw[i] in ("--parallel", "--cwd"):
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return out
+
+
+def run_batch(a, raw):
+    """Run planned units in dependency order, up to --parallel at once, without the orchestrator."""
+    cwd = os.path.abspath(a.cwd)
+    units, order = batch_plan(batch_files(a.batch), cwd)
+    root = scoping.repo_root(cwd)
+    ledger.ignore_runs(root)
+    name = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
+    logs = os.path.join(root, ledger.DIR, "runs", "batch", name)
+    os.makedirs(logs, exist_ok=True)
+    flags = batch_flags(raw)
+    pending, running, results = list(order), {}, {}
+    while pending or running:
+        for uid in list(pending):
+            deps = units[uid].get("depends_on") or []
+            if any(results.get(d, {}).get("state") in ("failed", "blocked") for d in deps):
+                results[uid] = {"state": "blocked", "exit": None}
+                pending.remove(uid)
+                continue
+            if not all(results.get(d, {}).get("state") == "passed" for d in deps):
+                continue
+            if len(running) >= max(1, a.parallel) or any(clash(units[uid], units[r]) for r in running):
+                continue
+            log = open(os.path.join(logs, f"{uid}.log"), "w", encoding="utf-8")
+            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--unit", units[uid]["path"], *flags],
+                                    cwd=units[uid]["tree"], stdout=log, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL)
+            running[uid] = (proc, log)
+            pending.remove(uid)
+            print(f"{NAME}: batch {name}: started {uid}", file=sys.stderr, flush=True)
+        for uid, (proc, log) in list(running.items()):
+            if proc.poll() is not None:
+                log.close()
+                results[uid] = {"state": "passed" if proc.returncode == 0 else "failed", "exit": proc.returncode}
+                del running[uid]
+                print(f"{NAME}: batch {name}: {uid} {results[uid]['state']}", file=sys.stderr, flush=True)
+        if running:
+            time.sleep(0.2)
+    rel = os.path.relpath(logs, root)
+    print(f"batch {name}: " + ", ".join(f"{s} {sum(1 for r in results.values() if r['state'] == s)}"
+                                         for s in ("passed", "failed", "blocked")))
+    for uid in order:
+        r = results[uid]
+        first = ""
+        path = os.path.join(logs, f"{uid}.log")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                first = next((x.strip() for x in fh if x.startswith(("status:", "commit:"))), "")
+        print(f"  {uid}: {r['state']}" + (f" (exit {r['exit']})" if r["exit"] else "") + (f"  {first}" if first else ""))
+    print(f"logs: {rel}/<unit>.log")
+    return 0 if all(r["state"] == "passed" for r in results.values()) else 1
+
+
 def without(argv, flag, takes_value=False):
     out, skip = [], False
     for x in argv:
@@ -1160,7 +1283,7 @@ def job_command(a, raw):
     if a.submit:
         argv = without(raw, "--submit")
         job = background.submit(root, os.path.abspath(__file__), argv, os.path.abspath(a.cwd),
-                                label=os.path.basename(a.unit) if a.unit else a.tier)
+                                label=("batch" if a.batch else os.path.basename(a.unit) if a.unit else a.tier))
         print(f"job {job} started; wait in a background shell: python3 {os.path.abspath(__file__)} "
               f"--cwd {root} --wait {job}")
         return 0
@@ -1226,6 +1349,10 @@ def main(argv=None, unit_id=None):
     p.add_argument("--review", choices=["auto", "always", "never"], default="auto",
                    help="independent review in a fresh read-only session: auto for hard units (default), always, never")
     p.add_argument("--unit", metavar="FILE", help="run a unit contract (TOML; templates/unit.toml)")
+    p.add_argument("--batch", nargs="+", metavar="PATH",
+                   help="run unit contracts (files, or directories of *.toml) in the order their depends_on gives")
+    p.add_argument("--parallel", type=int, default=1, metavar="N",
+                   help="with --batch: units at once, never two in one tree or with overlapping writes (default 1)")
     p.add_argument("--submit", action="store_true",
                    help="run in the background and print the job id at once (then --wait, --collect, --cancel)")
     p.add_argument("--jobs", action="store_true", help="list the background jobs of this repository")
@@ -1255,6 +1382,12 @@ def main(argv=None, unit_id=None):
         try:
             return job_command(a, raw)
         except ValueError as e:
+            print(f"{NAME}: {e}", file=sys.stderr)
+            return 2
+    if a.batch:
+        try:
+            return run_batch(a, raw)
+        except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
             print(f"{NAME}: {e}", file=sys.stderr)
             return 2
     if a.unit:
