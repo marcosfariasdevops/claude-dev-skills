@@ -8,6 +8,7 @@ calls) with the guard's and the check's verdicts, and its size: the handoff's ch
 against the lines and characters the run wrote, whose ratio (the leverage) says whether
 handing the unit off paid. .agent-delegate/handoffs/<sha256>.md keeps
 the handoff, so the same task can be run again with other settings (delegate.py --replay).
+It is committed with the unit on purpose (not a leak); --no-handoff skips it.
 $AGENT_DELEGATE_LEDGER moves the ledger file. Shared by codex-delegate and claude-delegate;
 the two copies are kept identical by a test.
 
@@ -44,7 +45,7 @@ def run_dir(root, entry_id):
 
 
 def ignore_runs(root):
-    """Keep the artifacts out of git: .agent-delegate/.gitignore lists runs/."""
+    """Keep the artifacts out of git: .agent-delegate/.gitignore lists runs/ (not handoffs/, committed on purpose)."""
     path = os.path.join(root, DIR, ".gitignore")
     lines = []
     if os.path.isfile(path):
