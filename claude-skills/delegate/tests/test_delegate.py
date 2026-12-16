@@ -17,10 +17,13 @@ import ledger  # noqa: E402
 def setUpModule():
     # why: main() defaults to the OpenCode engine, and these tests drive the fake Codex binary
     os.environ["DELEGATE_ENGINE"] = "codex"
+    # why: a routing file in the developer's home would change which engine and model the tests get
+    os.environ["DELEGATE_ROUTING"] = "/nonexistent/routing.toml"
 
 
 def tearDownModule():
     os.environ.pop("DELEGATE_ENGINE", None)
+    os.environ.pop("DELEGATE_ROUTING", None)
 
 
 class TiersTest(unittest.TestCase):
@@ -234,14 +237,15 @@ class ScopedRunTest(unittest.TestCase):
             fh.write("add a thing")
         self.env = {"CODEX_BIN": self.fake, "FAKE_ARGV": self.argv_file}
 
-    def main(self, argv, touch=None):
+    def main(self, argv, touch=None, tiers=True):
         env = dict(self.env, **({"FAKE_TOUCH": os.path.join(self.root, touch)} if touch else {}))
         old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         out, err = io.StringIO(), io.StringIO()
         try:
             with redirect_stdout(out), redirect_stderr(err):
-                code = delegate.main(argv + ["--cwd", self.root] + ([] if "--tiers" in argv else ["--tiers", "/nonexistent"]))
+                code = delegate.main(argv + ["--cwd", self.root]
+                                     + ([] if "--tiers" in argv or not tiers else ["--tiers", "/nonexistent"]))
         finally:
             for k, v in old.items():
                 if v is None:
@@ -451,11 +455,121 @@ class ScopedRunTest(unittest.TestCase):
         self.assertIn("An earlier round failed", third[-1])
         self.assertIn("error: boom", third[-1])
 
+    def routed(self, extra, text=None):
+        os.environ["DELEGATE_ROUTING"] = routing_file(text or ROUTING)
+        try:
+            return self.main(extra, tiers=False)
+        finally:
+            os.environ["DELEGATE_ROUTING"] = "/nonexistent/routing.toml"
+
+    def test_routing_picks_engine_model_and_records_the_plan(self):
+        code, _, _ = self.routed(["easy", "--prompt-file", self.prompt, "--write", "app"])
+        self.assertEqual(code, 0)
+        argv = self.argv()
+        self.assertEqual((argv[argv.index("-m") + 1], argv[argv.index("-m") + 3]),
+                         ("c-small", 'model_reasoning_effort="low"'))
+        [entry] = ledger.entries(self.root)
+        self.assertEqual((entry["plan"], entry["provider"], entry["harness"]), ("sub", "oa", "codex"))
+
+    def test_plan_flag_switches_profile_and_engine_must_match(self):
+        self.assertEqual(self.routed(["easy", "--prompt-file", self.prompt, "--plan", "other"])[0], 0)
+        self.assertEqual(self.argv()[self.argv().index("-m") + 1], "c-other")
+        code, _, err = self.routed(["easy", "--prompt-file", self.prompt, "--engine", "opencode"])
+        self.assertEqual(code, 2)
+        self.assertIn("runs tier easy on codex", err)
+        code, _, err = self.routed(["hard", "--prompt-file", self.prompt])
+        self.assertIn("no tier hard", err)
+
+    def test_show_tiers_names_the_plan(self):
+        code, out, _ = self.routed(["--show-tiers"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["plan"], "sub")
+
+    def test_explore_without_routing_uses_easy_and_explore_tier_needs_routing(self):
+        self.assertEqual(self.main(["--prompt-file", self.prompt, "--explore"])[0], 0)
+        self.assertEqual(ledger.entries(self.root)[0]["tier"], "easy")
+        code, _, err = self.main(["explore", "--prompt-file", self.prompt])
+        self.assertEqual(code, 2)
+        self.assertIn("needs a routing profile", err)
+
     def test_unscoped_resume_keeps_the_sandbox_as_config(self):
         argv = delegate.codex_resume(["codex", "exec", "-C", "/w", "--json", "-m", "m", "-s", "workspace-write", "go"],
                                      "t9", "fix it")
         self.assertEqual(argv, ["codex", "exec", "resume", "--json", "-m", "m", "-c", 'sandbox_mode="workspace-write"',
                                 "t9", "fix it"])
+
+
+ROUTING = """
+active = "sub"
+[providers.oc]
+engine = "opencode"
+billing = "free"
+[providers.paid]
+engine = "opencode"
+billing = "metered"
+[providers.oa]
+engine = "codex"
+billing = "flat"
+[profiles.sub]
+easy = [{ provider = "oa", model = "c-small", effort = "low" }, "oa:c-backup"]
+medium = ["oa:c-mid"]
+explore = ["oc:opencode/e-free"]
+[profiles.other]
+easy = ["oa:c-other"]
+"""
+
+
+def routing_file(text=ROUTING):
+    path = os.path.join(tempfile.mkdtemp(), "routing.toml")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+class RoutingTest(unittest.TestCase):
+    def test_profile_maps_tiers_to_engine_model_and_fallbacks(self):
+        name, tiers = delegate.load_routing(routing_file(), env={})
+        self.assertEqual(name, "sub")
+        self.assertEqual(tiers["easy"], {"model": "c-small", "effort": "low", "engine": "codex", "provider": "oa",
+                                         "billing": "flat", "fallback": ["c-backup"], "fallback_billing": ["flat"]})
+        self.assertEqual(tiers["medium"]["effort"], "medium")
+        self.assertEqual((tiers["explore"]["engine"], tiers["explore"]["effort"]), ("opencode", None))
+
+    def test_plan_flag_then_env_then_active(self):
+        path = routing_file()
+        self.assertEqual(delegate.load_routing(path, env={"DELEGATE_PLAN": "other"})[0], "other")
+        self.assertEqual(delegate.load_routing(path, "sub", env={"DELEGATE_PLAN": "other"})[0], "sub")
+        with self.assertRaisesRegex(ValueError, "no profile 'nope'"):
+            delegate.load_routing(path, "nope", env={})
+
+    def test_bad_profiles_are_refused(self):
+        head = ROUTING.split("[profiles.sub]")[0]
+        for body, msg in (("easy = ['nobody:m']", "unknown provider"),
+                          ("easy = ['oa:m', 'oc:opencode/x-free']", "one engine"),
+                          ("huge = ['oa:m']", "unknown tier"),
+                          ("easy = ['oa:<model>']", "placeholder"),
+                          ("easy = [{ provider = 'oa', model = 'm', effort = 'ultra' }]", "effort")):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, msg):
+                delegate.load_routing(routing_file(head + "[profiles.sub]\n" + body + "\n"), env={})
+        with self.assertRaisesRegex(ValueError, "billing"):
+            delegate.load_routing(routing_file(ROUTING.replace('billing = "free"', 'billing = "cheap"')), env={})
+
+    def test_the_shipped_sample_loads_and_its_placeholders_are_refused(self):
+        sample = os.path.join(os.path.dirname(__file__), "..", "templates", "routing.toml")
+        name, tiers = delegate.load_routing(sample, env={})
+        self.assertEqual(name, "free")
+        self.assertTrue(all(delegate.is_free(t["model"]) for t in tiers.values()))
+        self.assertEqual(tiers["easy"]["model"], delegate.OPENCODE_TIERS["easy"]["model"])
+        with self.assertRaisesRegex(ValueError, "placeholder"):
+            delegate.load_routing(sample, "go", env={})
+        self.assertEqual(delegate.load_routing(sample, "codex", env={})[1]["hard"]["effort"], "high")
+
+    def test_metered_models_need_allow_paid(self):
+        spec = {"model": "m", "billing": "flat", "provider": "p", "fallback": ["x"], "fallback_billing": ["metered"]}
+        with self.assertRaisesRegex(ValueError, "allow-paid"):
+            delegate.check_billing(spec)
+        delegate.check_billing(spec, allow_paid=True)
+        delegate.check_billing({"model": "legacy"})
 
 
 class FailureTest(unittest.TestCase):
