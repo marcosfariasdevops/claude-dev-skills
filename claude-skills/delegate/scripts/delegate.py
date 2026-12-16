@@ -106,7 +106,10 @@ def load_tiers(path, engine="codex"):
 
 
 BILLING = {"free", "flat", "metered"}
-TIER_NAMES = ORDER + ["explore"]
+TIER_NAMES = ORDER + ["explore", "review"]
+REVIEW_SCHEMA = os.path.join(os.path.dirname(EXPLORE_SCHEMA), "review-report.schema.json")
+MAX_REVIEWS = 2
+REVIEW_DIFF_LIMIT = 60000
 
 
 def routing_path(env=None, home=None):
@@ -531,6 +534,13 @@ def summary(entry, patch, text, run_path, full=False, report_lines=10, files=15)
            f"tokens in {r.get('input_tokens')} cached {r.get('cached_tokens')} out {r.get('output_tokens')}"]
     if entry.get("error"):
         out.append(f"error: {entry['error']}")
+    review = entry.get("review")
+    if review:
+        blocking = [f for f in review.get("findings") or [] if f.get("severity") == "blocking"]
+        out.append(f"review: {review['verdict']} by {review['model']} after {review['rounds']} round(s)"
+                   + (f", {len(blocking)} blocking" if blocking else "") + (f" ({review['error']})" if review.get("error")
+                                                                           else ""))
+        out += [f"  {f.get('file')}:{f.get('line') or '-'}: {f.get('summary')}" for f in blocking[:5]]
     if entry.get("retries") or len(entry.get("models") or []) > 1:
         out.append(f"recovered: {entry.get('retries', 0)} retries, models " + " -> ".join(entry.get("models") or []))
     if entry.get("check"):
@@ -622,6 +632,52 @@ def run_engine(cmd, cwd, timeout=None):
         return 124, out or "", err or "", True
 
 
+def review_prompt(handoff, check, patch, files):
+    """The handoff of an independent review: the task, its check and the change, and only blocking findings asked."""
+    cut = len(patch) > REVIEW_DIFF_LIMIT
+    task = handoff if len(handoff) <= 6000 else handoff[:6000] + "\n[...]"
+    check_line = f"`{check}` passes on this change." if check else "No check was given."
+    cut_line = "The diff is cut here; read the changed files themselves: " + ", ".join(files) if cut else ""
+    body = patch[:REVIEW_DIFF_LIMIT]
+    return f"""# Review a delegated change
+
+Another agent made this change; you did not write it. This is a read-only review: change no file.
+
+## The task it was given
+{task}
+
+## Its check
+{check_line}
+
+## The change
+```diff
+{body}
+```
+{cut_line}
+
+## Report
+Report only what blocks the change: a bug, a requirement of the task not met, a change the task did not ask for,
+a security problem. Not style, naming or another way to write it; mark anything you mention but would not block on
+as minor. Reply with one JSON object and nothing else:
+{{"verdict": "pass" or "fail", "findings": [{{"file", "line" (or null), "severity": "blocking" or "minor", "summary"}}],
+"notes": ""}}. Fail only with at least one blocking finding.
+"""
+
+
+def review_fix_prompt(findings):
+    lines = [f"- {f.get('file')}:{f.get('line') or '-'}: {f.get('summary')}" for f in findings]
+    return ("An independent review found blocking problems in your change. Fix them, within the same scope and rules "
+            "as before, then report as before.\n\n" + "\n".join(lines) + "\n")
+
+
+def review_verdict(data):
+    """pass, fail (a blocking finding) or unclear (no JSON), and the blocking findings."""
+    if not data:
+        return "unclear", []
+    blocking = [f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("severity") == "blocking"]
+    return ("fail" if blocking else "pass"), blocking
+
+
 def add_usage(totals, r):
     for k in ("input_tokens", "cached_tokens", "output_tokens", "tool_calls"):
         totals[k] += r.get(k) or 0
@@ -673,6 +729,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         def build(model_spec, message, thread=None):
             return opencode_command(opencode or "opencode", model_spec, message, cwd, write=write, plan=plan,
                                     sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap", session=thread)
+
+        def build_review(model_spec, message):
+            return opencode_command(opencode or "opencode", model_spec, message, cwd, write=False,
+                                    sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap")
         parse = parse_opencode_events
     elif a.background:
         if unit_scope or check:
@@ -701,6 +761,9 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
             cmd = exec_command(a.codex, model_spec, message, cwd, write=write, plan=plan, check=check,
                                schema=EXPLORE_SCHEMA if explore else None)
             return codex_resume(cmd, thread, message) if thread else cmd
+
+        def build_review(model_spec, message):
+            return exec_command(a.codex, model_spec, message, cwd, write=False, schema=REVIEW_SCHEMA)
         parse = parse_events
     cmd = build(spec, prompt, session)
     if a.dry_run:
@@ -725,6 +788,36 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     fallbacks, current, message, timed_out_once = list(spec.get("fallback") or []), dict(spec), prompt, False
     code, last_failure = 0, ""
     max_attempts = max(1, a.max_attempts)
+    review_spec = getattr(a, "review_spec", None) or spec
+    wants_review = write and not explore and (getattr(a, "review", "auto") == "always"
+                                              or (getattr(a, "review", "auto") == "auto" and a.tier == "hard"))
+    reviews = []
+
+    def review_round():
+        """Run the independent review when the unit calls for one; the fix message when it found blocking problems."""
+        if not wants_review:
+            return None
+        paths = scoping.run_changed(cwd, before)
+        if not paths:
+            return None
+        patch_now = diff_of(cwd, paths)
+        rcode, rout, rerr, _ = run_engine(build_review(review_spec, review_prompt(prompt, check, patch_now, paths)),
+                                          cwd, a.timeout or None)
+        r = parse(rout)
+        data = parse_report(r["text"])
+        verdict, blocking = review_verdict(data if not rcode else None)
+        reviews.append(verdict)
+        ledger.save_artifact(ledger_root, entry["id"], f"review-{len(reviews)}.md", r["text"] or rerr)
+        entry["reviewer"] = f"{a.engine}/{review_spec['model']}"
+        entry["review"] = {"verdict": verdict, "rounds": len(reviews), "model": review_spec["model"],
+                           "tokens": (r.get("input_tokens") or 0) + (r.get("output_tokens") or 0),
+                           "findings": (data or {}).get("findings", [])[:10] if data else [],
+                           "error": (r.get("error") or rerr.strip()[-200:]) if rcode else None}
+        if verdict == "fail" and session and len(reviews) < MAX_REVIEWS:
+            return review_fix_prompt(blocking)
+        if verdict == "fail":
+            entry["status"] = "review_failed"
+        return None
     # why: every failure the engine can get past on its own (a failed check, a timeout, a transient error, a used-up
     # model) is handled here, bounded, so only a decision goes back to the orchestrator
     while True:
@@ -775,13 +868,23 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         attempt = entry["attempts"]
         if not check:
             entry["status"] = "unchecked"
-            break
+            fix = review_round()
+            if fix is None:
+                break
+            message = fix
+            cmd = build(current, message, session)
+            continue
         passed, output = run_check(cwd, check)
         check_log += f"$ {check}    # attempt {attempt}\n{output}\n"
         entry["check_passed"] = passed
         if passed:
             entry["status"] = "passed"
-            break
+            fix = review_round()
+            if fix is None:
+                break
+            message = fix
+            cmd = build(current, message, session)
+            continue
         signature = failure_signature(output)
         if signature in seen:
             entry["status"] = "no_progress"
@@ -837,6 +940,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     if entry["check_passed"] is False:
         print(f"{NAME}: the check failed ({entry['status']}): {check}", file=sys.stderr)
         return 5
+    if entry["status"] == "review_failed":
+        print(f"{NAME}: the review still finds blocking problems; see {ledger.run_dir(ledger_root, rid)}",
+              file=sys.stderr)
+        return 7
     if committed and not committed[0]:
         return 6
     return 0
@@ -934,6 +1041,8 @@ def main(argv=None):
                    help="who planned the unit, for the AI-Orchestrator trailer (else $DELEGATE_ORCHESTRATOR)")
     p.add_argument("--trailers", dest="trailers_of", metavar="ID",
                    help="print the commit trailers of a ledger entry, for a commit made by hand")
+    p.add_argument("--review", choices=["auto", "always", "never"], default="auto",
+                   help="independent review in a fresh read-only session: auto for hard units (default), always, never")
     p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
@@ -970,6 +1079,10 @@ def main(argv=None):
             if a.engine and a.engine != routing[tier]["engine"]:
                 raise ValueError(f"profile {a.plan_name} runs tier {tier} on {routing[tier]['engine']}, not {a.engine}")
             a.engine = routing[tier]["engine"]
+            if "review" in routing:
+                if routing["review"]["engine"] != a.engine:
+                    raise ValueError(f"profile {a.plan_name}: the review tier must run on {a.engine}, like tier {tier}")
+                a.review_spec = routing["review"]
         if not a.replay:
             a.engine = a.engine or default_engine()
         tiers = routing or (load_tiers(tiers_path(a.tiers), a.engine) if a.engine else None)

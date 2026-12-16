@@ -194,6 +194,8 @@ if step and step[0] == "fail":
     sys.exit(1)
 if step and step[0] == "sleep":
     time.sleep(step[1])
+if step and step[0] == "text":
+    os.environ["FAKE_TEXT"] = step[1]
 touch = os.environ.get("FAKE_TOUCH")
 if touch:
     with open(touch, "a") as fh:
@@ -492,6 +494,54 @@ class ScopedRunTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("needs a routing profile", err)
 
+    def review_text(self, *blocking):
+        findings = [{"file": "app/Main.kt", "line": 3, "severity": "blocking", "summary": s} for s in blocking]
+        findings.append({"file": "app/Main.kt", "line": None, "severity": "minor", "summary": "naming"})
+        return ["text", json.dumps({"verdict": "fail" if blocking else "pass", "findings": findings, "notes": ""})]
+
+    def test_auto_review_skips_an_easy_unit(self):
+        code, out, _, _ = self.steps([None, self.review_text()], ["--write", "app", "--check", "true"],
+                                     touch="app/Main.kt")
+        self.assertEqual((code, len(self.all_argv())), (0, 1))
+        self.assertNotIn("review:", out)
+
+    def test_review_round_trip_on_a_hard_unit(self):
+        os.environ["FAKE_STEPS"] = json.dumps([None, self.review_text("off by one"), None, self.review_text()])
+        try:
+            code, out, _ = self.main(["hard", "--prompt-file", self.prompt, "--write", "app", "--check", "true"],
+                                     touch="app/Main.kt")
+        finally:
+            del os.environ["FAKE_STEPS"]
+        self.assertEqual(code, 0)
+        calls = self.all_argv()
+        self.assertEqual(len(calls), 4)
+        review = calls[1]
+        self.assertEqual(review[review.index("-s") + 1], "read-only")
+        self.assertTrue(review[review.index("--output-schema") + 1].endswith("review-report.schema.json"))
+        self.assertIn("app/Main.kt", review[-1])
+        self.assertNotEqual(review[1], "resume")
+        fix = calls[2]
+        self.assertEqual((fix[:2], fix[-2]), (["exec", "resume"], "t1"))
+        self.assertIn("app/Main.kt:3: off by one", fix[-1])
+        self.assertNotIn("naming", fix[-1])
+        self.assertIn("review: pass by gpt-6.2-sol after 2 round(s)", out)
+        entry = ledger.entries(self.root)[0]
+        self.assertEqual((entry["status"], entry["reviewer"]), ("passed", "codex/gpt-6.2-sol"))
+
+    def test_review_that_keeps_failing_goes_back_to_claude(self):
+        steps = [None, self.review_text("a"), None, self.review_text("still a")]
+        code, out, _, _ = self.steps(steps, ["--write", "app", "--review", "always"], touch="app/Main.kt")
+        self.assertEqual(code, 7)
+        self.assertIn("status: review_failed", out)
+        self.assertIn("1 blocking", out)
+        self.assertIn("app/Main.kt:3: still a", out)
+
+    def test_no_review_when_never_or_nothing_changed(self):
+        self.steps([], ["--write", "app", "--review", "never"], touch="app/Main.kt")
+        self.assertEqual(len(self.all_argv()), 1)
+        self.steps([], ["--write", "app", "--review", "always"])
+        self.assertEqual(len(self.all_argv()), 2)
+
     def test_unscoped_resume_keeps_the_sandbox_as_config(self):
         argv = delegate.codex_resume(["codex", "exec", "-C", "/w", "--json", "-m", "m", "-s", "workspace-write", "go"],
                                      "t9", "fix it")
@@ -664,6 +714,21 @@ class FailureTest(unittest.TestCase):
                                   "--tiers", tiers, "--dry-run"])
         self.assertEqual(code, 2)
         self.assertIn("opencode/paid is not a free OpenCode model", err.getvalue())
+
+
+class ReviewTest(unittest.TestCase):
+    def test_verdict(self):
+        self.assertEqual(delegate.review_verdict(None), ("unclear", []))
+        self.assertEqual(delegate.review_verdict({"verdict": "fail", "findings": [{"severity": "minor"}]}),
+                         ("pass", []))
+        bad = {"severity": "blocking", "summary": "x"}
+        self.assertEqual(delegate.review_verdict({"verdict": "pass", "findings": [bad]}), ("fail", [bad]))
+
+    def test_prompt_cuts_a_long_diff_and_names_the_files(self):
+        text = delegate.review_prompt("do it", None, "+" * (delegate.REVIEW_DIFF_LIMIT + 10), ["a.py", "b.py"])
+        self.assertIn("No check was given.", text)
+        self.assertIn("read the changed files themselves: a.py, b.py", text)
+        self.assertLess(len(text), delegate.REVIEW_DIFF_LIMIT + 3000)
 
 
 class ReportTest(unittest.TestCase):
