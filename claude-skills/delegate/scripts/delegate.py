@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -779,7 +780,7 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     entry.update({"status": None, "attempts": 0, "kind": "explore" if explore else "change",
                   "continues": getattr(a, "continue_from", None), "rounds": 0, "retries": 0,
                   "models": [spec["model"]], "plan": getattr(a, "plan_name", None),
-                  "provider": spec.get("provider")})
+                  "provider": spec.get("provider"), "unit": getattr(a, "unit_id", None)})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
@@ -1004,7 +1005,114 @@ def continued_entry(a):
     return entry
 
 
-def main(argv=None):
+UNIT_KEYS = {"id", "goal", "tier", "engine", "model", "effort", "plan", "handoff", "handoff_file", "explore",
+             "read_only", "continue", "scope", "write", "read", "check", "depends_on", "max_attempts", "timeout",
+             "review", "commit", "commit_body", "cwd", "on_fail"}
+
+
+def load_unit(path):
+    """A unit contract: one TOML file that says what to run, where, how it is checked and what to do when it fails."""
+    with open(path, "rb") as fh:
+        unit = tomllib.load(fh)
+    unknown = set(unit) - UNIT_KEYS
+    if unknown:
+        raise ValueError(f"{path}: unknown key(s) {', '.join(sorted(unknown))}; known: {', '.join(sorted(UNIT_KEYS))}")
+    for key in ("id", "tier"):
+        if not unit.get(key):
+            raise ValueError(f"{path}: {key} is required")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", unit["id"]):
+        raise ValueError(f"{path}: id {unit['id']!r} may hold only letters, digits, '.', '_' and '-'")
+    if bool(unit.get("handoff")) == bool(unit.get("handoff_file")):
+        raise ValueError(f"{path}: give the handoff inline (handoff) or as a file (handoff_file), one of them")
+    if unit.get("on_fail", "stop") not in ("stop", "next-tier"):
+        raise ValueError(f"{path}: on_fail is stop or next-tier")
+    return unit
+
+
+def unit_argv(unit, path, prompt_file):
+    """The command line a contract stands for; flags given beside --unit come after it and win."""
+    here = os.path.dirname(os.path.abspath(path))
+    argv = [unit["tier"], "--prompt-file", prompt_file]
+    for key, flag in (("engine", "--engine"), ("model", "--model"), ("effort", "--effort"), ("plan", "--plan"),
+                      ("scope", "--scope"), ("check", "--check"), ("max_attempts", "--max-attempts"),
+                      ("timeout", "--timeout"), ("review", "--review"), ("commit", "--commit"),
+                      ("commit_body", "--commit-body")):
+        if unit.get(key) is not None:
+            argv += [flag, str(unit[key])]
+    for key, flag in (("write", "--write"), ("read", "--read")):
+        for value in unit.get(key) or []:
+            argv += [flag, value]
+    for key, flag in (("explore", "--explore"), ("read_only", "--read-only")):
+        if unit.get(key):
+            argv.append(flag)
+    if unit.get("cwd"):
+        argv += ["--cwd", os.path.normpath(os.path.join(here, unit["cwd"]))]
+    return argv
+
+
+def latest_of_unit(root, unit_id):
+    """The newest ledger entry of a unit, for continue = "<unit id>"."""
+    found = [e for e in ledger.entries(root) if e.get("unit") == unit_id]
+    return found[-1] if found else None
+
+
+def failure_note(root, entry):
+    """What the next tier should know about the run that failed: its status, blocking findings, the check's output."""
+    lines = [f"## An earlier run of this unit failed",
+             f"It ran at tier {entry['tier']} on {entry['model']} and ended as {ledger.status(entry)}. Its changes are "
+             "still in the working tree: start from them, keep what is right, fix what is not."]
+    for f in (entry.get("review") or {}).get("findings") or []:
+        if f.get("severity") == "blocking":
+            lines.append(f"- review: {f.get('file')}:{f.get('line') or '-'}: {f.get('summary')}")
+    log = os.path.join(ledger.run_dir(root, entry["id"]), "check.log")
+    if os.path.isfile(log):
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            lines += ["", "Check output, filtered:", "```", filter_check(fh.read(), tail=20, limit=2000), "```"]
+    return "\n".join(lines) + "\n"
+
+
+def run_unit(path, extra):
+    """Run a contract; with on_fail = "next-tier", a unit that fails on its own work runs once more a tier up."""
+    unit = load_unit(path)
+    here = os.path.dirname(os.path.abspath(path))
+    if unit.get("handoff_file"):
+        prompt_file = os.path.normpath(os.path.join(here, unit["handoff_file"]))
+    else:
+        fd, prompt_file = tempfile.mkstemp(prefix=f"delegate-{unit['id']}-", suffix=".md")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(unit["handoff"])
+    argv = unit_argv(unit, path, prompt_file)
+    both = argv + extra
+    # why: flags beside --unit win, so the last --cwd is the run's
+    cwd = next((both[i + 1] for i in range(len(both) - 2, -1, -1) if both[i] == "--cwd"), os.getcwd())
+    if unit.get("continue"):
+        prior = latest_of_unit(scoping.repo_root(cwd), unit["continue"])
+        if not prior:
+            raise ValueError(f"unit {unit['id']}: no run of unit {unit['continue']} to continue")
+        argv += ["--continue", prior["id"]]
+    tier, temps = unit["tier"], [] if unit.get("handoff_file") else [prompt_file]
+    try:
+        while True:
+            code = main(argv + extra, unit_id=unit["id"])
+            up = escalate(tier) if tier in ORDER else None
+            # why: a failed check, no progress or a blocking review is the model's limit; a tier up may get past it
+            if code not in (5, 7) or unit.get("on_fail", "stop") != "next-tier" or not up:
+                return code
+            root = scoping.repo_root(cwd)
+            fd, escalated = tempfile.mkstemp(prefix=f"delegate-{unit['id']}-{up}-", suffix=".md")
+            temps.append(escalated)
+            with open(argv[2], encoding="utf-8") as src, os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(src.read() + "\n" + failure_note(root, latest_of_unit(root, unit["id"])))
+            print(f"{NAME}: unit {unit['id']} failed at {tier}; running it again at {up}", file=sys.stderr)
+            argv = [up, "--prompt-file", escalated] + [x for i, x in enumerate(argv[3:], 3) if x != "--continue"
+                                                       and argv[i - 1] != "--continue"]
+            tier = up
+    finally:
+        for path in temps:
+            os.unlink(path)
+
+
+def main(argv=None, unit_id=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("tier", nargs="?", choices=TIER_NAMES)
     p.add_argument("--prompt-file", help="the handoff prompt")
@@ -1043,6 +1151,7 @@ def main(argv=None):
                    help="print the commit trailers of a ledger entry, for a commit made by hand")
     p.add_argument("--review", choices=["auto", "always", "never"], default="auto",
                    help="independent review in a fresh read-only session: auto for hard units (default), always, never")
+    p.add_argument("--unit", metavar="FILE", help="run a unit contract (TOML; templates/unit.toml)")
     p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
@@ -1056,6 +1165,15 @@ def main(argv=None):
     p.add_argument("--show-tiers", action="store_true", help="print the tier table in effect")
     p.add_argument("--next", metavar="TIER", choices=ORDER, help="print the tier above TIER")
     a = p.parse_args(argv)
+    a.unit_id = unit_id
+    if a.unit:
+        try:
+            rest = list(argv if argv is not None else sys.argv[1:])
+            i = rest.index("--unit")
+            return run_unit(a.unit, rest[:i] + rest[i + 2:])
+        except (ValueError, OSError, tomllib.TOMLDecodeError) as e:
+            print(f"{NAME}: {e}", file=sys.stderr)
+            return 2
 
     try:
         if a.explore:
