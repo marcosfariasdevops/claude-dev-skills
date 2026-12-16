@@ -17,8 +17,7 @@ the two copies are kept identical by a test.
     ledger.py stats
 
 .agent-delegate/runs/<id>/ keeps a run's artifacts (engine events, the final message, check output, the
-diff); it and handoffs/ are ignored by git, so the ledger line is the committed record and the artifacts
-and handoffs (which can quote private plans) stay local.
+diff); it is ignored by git, so the ledger line is the committed record and the artifacts stay local.
 """
 import argparse
 import contextlib
@@ -44,26 +43,22 @@ def run_dir(root, entry_id):
     return os.path.join(root, DIR, "runs", entry_id)
 
 
-IGNORED = ("runs/", "handoffs/")
-
-
-def ignore_local(root):
-    """Keep the artifacts and handoffs out of git: .agent-delegate/.gitignore lists runs/ and handoffs/."""
+def ignore_runs(root):
+    """Keep the artifacts out of git: .agent-delegate/.gitignore lists runs/."""
     path = os.path.join(root, DIR, ".gitignore")
     lines = []
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
-    missing = [p for p in IGNORED if p not in lines]
-    if missing:
+    if "runs/" not in lines:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write("".join(f"{p}\n" for p in missing))
+            fh.write("runs/\n")
 
 
 def save_artifact(root, entry_id, name, text):
     """Write one artifact of a run and return its path relative to root."""
-    ignore_local(root)
+    ignore_runs(root)
     path = os.path.join(run_dir(root, entry_id), name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
@@ -83,7 +78,6 @@ def digest(text):
 
 
 def save_handoff(root, text):
-    ignore_local(root)
     d = digest(text)
     path = handoff_path(root, d)
     if not os.path.isfile(path):

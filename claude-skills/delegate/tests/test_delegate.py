@@ -652,8 +652,7 @@ class CommitTest(unittest.TestCase):
         files = self.git("show", "--name-only", "--format=", "HEAD").split()
         self.assertIn("app/Main.kt", files)
         self.assertIn(".agent-delegate/ledger.jsonl", files)
-        self.assertNotIn(f".agent-delegate/handoffs/{entry['handoff']}.md", files)
-        self.assertTrue(os.path.isfile(ledger.handoff_path(self.root, entry["handoff"])))
+        self.assertIn(f".agent-delegate/handoffs/{entry['handoff']}.md", files)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_protected_branch_is_not_committed_to(self):

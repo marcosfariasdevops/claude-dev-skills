@@ -74,7 +74,7 @@ def alive(pid):
 
 def submit(root, script, argv, cwd, label=None):
     """Start argv as a detached delegate.py run; return the job id at once."""
-    ledger.ignore_local(root)
+    ledger.ignore_runs(root)
     job = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
     # why: the state is written before the job starts; the job adds its pid and its end, so a fast job is not raced
     write(root, job, job=job, pid=None, argv=argv, cwd=cwd, label=label, status="running", started=now(),

@@ -225,9 +225,9 @@ def commit_unit(cwd, ledger_root, entry, paths, message, pairs):
     branch = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
     if branch in PROTECTED or branch == "HEAD":
         return False, f"not committing on {branch!r}: run the unit on its own branch"
-    # why: the handoff stays local (ignored); it can quote plans that must not reach a public history
     meta = [os.path.relpath(p, cwd) for p in (ledger.ledger_path(ledger_root), os.path.join(ledger_root, ledger.DIR,
-            ".gitignore")) if os.path.exists(p) and not os.path.relpath(p, cwd).startswith("..")]
+            ".gitignore")) + ((ledger.handoff_path(ledger_root, entry["handoff"]),) if entry.get("handoff") else ())
+            if os.path.exists(p) and not os.path.relpath(p, cwd).startswith("..")]
     # why: files the check made (caches, build output) stay out when the repository ignores them
     ignored = set(subprocess.run(git + ["check-ignore", "--stdin"], input="\n".join(paths), capture_output=True,
                                  text=True).stdout.split("\n"))
@@ -1205,7 +1205,7 @@ def run_batch(a, raw):
     cwd = os.path.abspath(a.cwd)
     units, order = batch_plan(batch_files(a.batch), cwd)
     root = scoping.repo_root(cwd)
-    ledger.ignore_local(root)
+    ledger.ignore_runs(root)
     name = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
     logs = os.path.join(root, ledger.DIR, "runs", "batch", name)
     os.makedirs(logs, exist_ok=True)
