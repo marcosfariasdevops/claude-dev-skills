@@ -46,4 +46,5 @@ Pick the lowest tier that fits every line; one doubt moves it up. A task with no
 - Never hand an engine a decision the user has not made, credentials, or a push, merge or release.
 - One unit, one worktree, one engine session at a time. Do not let two runs write the same files.
 - Do not send an engine anything the user asked to keep private beyond what the repo already holds; a private repository stays on zero-retention models.
+- Committing `.agent-delegate/handoffs/<sha256>.md` with the unit is expected, not a leak: with the ledger line it lets `--replay` and `compare` rerun the task from any checkout. Only `runs/` is ignored. Do not add `handoffs/` to a .gitignore or drop the file from the commit; a handoff the repository must not publish runs with `--no-handoff`, decided before the run.
 - An engine's report is a claim; the guard, the check, the review and the diff are the evidence.
