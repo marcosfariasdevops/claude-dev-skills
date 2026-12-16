@@ -225,6 +225,7 @@ def commit_unit(cwd, ledger_root, entry, paths, message, pairs):
     branch = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
     if branch in PROTECTED or branch == "HEAD":
         return False, f"not committing on {branch!r}: run the unit on its own branch"
+    # why: the handoff is committed on purpose so --replay and compare work from any checkout
     meta = [os.path.relpath(p, cwd) for p in (ledger.ledger_path(ledger_root), os.path.join(ledger_root, ledger.DIR,
             ".gitignore")) + ((ledger.handoff_path(ledger_root, entry["handoff"]),) if entry.get("handoff") else ())
             if os.path.exists(p) and not os.path.relpath(p, cwd).startswith("..")]
