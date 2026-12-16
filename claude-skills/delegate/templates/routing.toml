@@ -22,6 +22,12 @@ billing = "flat"
 engine = "codex"
 billing = "flat"
 
+# Optional: a Co-authored-by trailer for a provider's or a model's commits. Leave a model out to name it
+# only in the AI-Model trailer. Use an address the provider publishes, or your own; never a made-up one.
+# [identities."opencode-go"]
+# name = "OpenCode Go"
+# email = "<address>"
+
 [profiles.free]
 easy = ["opencode-zen:opencode/hy4-flash-free"]
 medium = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
