@@ -80,7 +80,7 @@ cp -r claude-dev-skills/skills/kde-compliance ~/.claude/skills/
 
 ## Using a skill
 
-Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `codex-delegate` needs the Codex CLI, and Node with the [Codex plugin](https://github.com/openai/codex-plugin-cc) for background runs; `claude-delegate` needs Claude Code on the `PATH`.
+Claude loads a skill when your request matches its description: "does this page follow the KDE HIG?", "review the finish-args of this Flatpak manifest", "clean up the merged branches". You can also call one by name: `/kde-compliance` (installed as a plugin, `/kde-compliance:kde-compliance`). The scripts need Python 3; `project-cleanup`, `parallel-issues` and `ci-optimization` also need `git` and `gh` (or `tea` for Forgejo); `delegate` needs Python 3.11 or later and `opencode` with `bwrap` or `codex` (its [README](claude-skills/delegate/README.md) covers the setup); `codex-delegate` needs the Codex CLI, and Node with the [Codex plugin](https://github.com/openai/codex-plugin-cc) for background runs; `claude-delegate` needs Claude Code on the `PATH`.
 
 ## Layout
 
