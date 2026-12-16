@@ -1,6 +1,6 @@
 # Benchmark log
 
-Readings that set the tier table in `SKILL.md` and `DEFAULT_TIERS` in [scripts/delegate.py](../scripts/delegate.py). Add a dated section for each review, newest first; keep the old ones, so a change of tier can be traced to the numbers behind it.
+Readings that set the tier defaults in [engines.md](engines.md) and `DEFAULT_TIERS` in [scripts/delegate.py](../scripts/delegate.py). Add a dated section for each review, newest first; keep the old ones, so a change of tier can be traced to the numbers behind it.
 
 ## How to review
 

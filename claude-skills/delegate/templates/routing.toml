@@ -1,0 +1,56 @@
+# Routing profiles for /delegate: copy to ~/.config/delegate/routing.toml (or point $DELEGATE_ROUTING at it).
+# A provider says which engine runs its models and how they are billed:
+#   free     no charge (the account's free models)
+#   flat     a subscription with a usage limit (OpenCode Go, a ChatGPT plan)
+#   metered  billed per token: refused unless --allow-paid
+# A profile maps each tier (easy, medium, hard, and explore for --explore) to an ordered list of models:
+# the first is used, the others are fallbacks when it is used up or keeps failing. One engine per tier.
+# Pick the profile with `active`, $DELEGATE_PLAN or --plan. Check model names with the engine
+# (`opencode models`, ~/.codex/models_cache.json) before adding them: they change.
+
+active = "free"
+
+[providers.opencode-zen]
+engine = "opencode"
+billing = "free"
+
+[providers.opencode-go]
+engine = "opencode"
+billing = "flat"
+
+[providers.openai]
+engine = "codex"
+billing = "flat"
+
+# Optional: a Co-authored-by trailer for a provider's or a model's commits. Leave a model out to name it
+# only in the AI-Model trailer. Use an address the provider publishes, or your own; never a made-up one.
+# [identities."opencode-go"]
+# name = "OpenCode Go"
+# email = "<address>"
+
+[profiles.free]
+easy = ["opencode-zen:opencode/hy4-flash-free"]
+medium = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
+hard = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
+explore = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
+# review: the model of the independent review (--review); same engine as the tiers it reviews
+review = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
+
+# Fill these in from `opencode models` once the subscription is on the account; the free models
+# stay as the last fallback, so a used-up subscription limit does not stop the run.
+[profiles.go]
+easy = ["opencode-go:<model>", "opencode-zen:opencode/hy4-flash-free"]
+medium = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+hard = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+explore = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+
+[profiles.go-plus]
+easy = ["opencode-go:<model>", "opencode-zen:opencode/hy4-flash-free"]
+medium = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+hard = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+explore = ["opencode-go:<model>", "opencode-zen:opencode/deepseek-v4.1-flash-free"]
+
+[profiles.codex]
+easy = [{ provider = "openai", model = "gpt-6.2-sol", effort = "low" }]
+medium = [{ provider = "openai", model = "gpt-6.2-sol", effort = "medium" }]
+hard = [{ provider = "openai", model = "gpt-6.2-sol", effort = "high" }]

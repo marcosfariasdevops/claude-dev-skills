@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import ledger  # noqa: E402
@@ -66,6 +66,32 @@ class LedgerTest(unittest.TestCase):
         e = ledger.new_entry("claude", "easy", SPEC, read_only=False, base=None, handoff=None, scope=None,
                              read_block=True, check=None)
         self.assertEqual((e["scope"], e["read_block"]), (None, False))
+
+    def test_stats_groups_by_model_and_counts_first_tries(self):
+        rows = []
+        for attempts, state in ((1, "passed"), (2, "passed"), (3, "no_progress")):
+            e = self.entry("abc")
+            e.update({"attempts": attempts, "status": state})
+            rows.append(e)
+        old = self.entry("abc")
+        old["check_passed"] = False
+        rows.append(old)
+        [s] = ledger.stats(rows)
+        self.assertEqual((s["units"], s["passed"], s["first_try"], s["needs_claude"]), (4, 2, 1, 2))
+        self.assertEqual(s["attempts"], 1.75)
+
+    def test_show_prints_an_artifact(self):
+        e = self.entry("abc")
+        ledger.record(self.root, e, self.env)
+        ledger.save_artifact(self.root, e["id"], "diff.patch", "+x\n")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(ledger.main(["--cwd", self.root, "show", e["id"], "--diff"]), 0)
+        self.assertEqual(buf.getvalue(), "+x\n")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(ledger.main(["--cwd", self.root, "show", e["id"], "--check"]), 1)
+        with open(os.path.join(self.root, ".agent-delegate", ".gitignore"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "runs/\n")
 
     def test_compare_prints_a_table(self):
         e = self.entry("abc")
