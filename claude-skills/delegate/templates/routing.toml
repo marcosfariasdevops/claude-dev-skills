@@ -33,6 +33,8 @@ easy = ["opencode-zen:opencode/hy4-flash-free"]
 medium = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
 hard = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
 explore = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
+# review: the model of the independent review (--review); same engine as the tiers it reviews
+review = ["opencode-zen:opencode/deepseek-v4.1-flash-free"]
 
 # Fill these in from `opencode models` once the subscription is on the account; the free models
 # stay as the last fallback, so a used-up subscription limit does not stop the run.
