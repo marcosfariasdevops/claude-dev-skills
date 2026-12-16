@@ -78,6 +78,8 @@ python3 scripts/ledger.py stats
 
 4. **Write the handoff.** Copy `templates/handoff.md` to the scratchpad and fill it in: goal, scope (the same write and read paths the run gets), interface, done-when check, edge cases, rules, what to report. Spell out the edge cases: a weaker model follows the spec closely and does not think past it. Name the boundary of every match or route (an exact match or a prefix, and what must not match: `#settings` and `#settings/<page>` but not `#settings-foo`), the empty and error states, and an accessible name for every new control. In a measured run both blocking bugs were gaps of this kind in the handoff, not errors of the engine. Done when someone with no access to this conversation could do the unit from the file alone.
 
+   For more than one unit, or a unit that may run while you are away, write it as a contract instead of a command line: `templates/unit.toml` holds the tier, the handoff (a file, or inline), the scope, the check, the limits (`max_attempts`, `timeout`), `review`, `on_fail` (`stop`, or `next-tier`: one more run a tier up after a failed check or review, with the failure added to the handoff), `commit`, `continue` (another unit's id, to continue its session) and `depends_on`. `python3 scripts/delegate.py --unit <file>` runs it; flags beside it win. Static rules stay in `AGENTS.md` and the handoff points there instead of repeating them.
+
 5. **Run.**
 
    ```sh

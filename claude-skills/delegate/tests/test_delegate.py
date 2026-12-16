@@ -688,6 +688,69 @@ class CommitTest(unittest.TestCase):
         self.assertIn("AI-Validation: unchecked", out)
 
 
+class UnitTest(unittest.TestCase):
+    def setUp(self):
+        self.case = ScopedRunTest("run")
+        self.case.setUp()
+        self.root = self.case.root
+        self.dir = tempfile.mkdtemp()
+
+    def unit(self, body, name="u.toml"):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        return path
+
+    def test_contract_runs_like_its_flags_and_is_recorded(self):
+        with open(os.path.join(self.dir, "h.md"), "w", encoding="utf-8") as fh:
+            fh.write("the handoff")
+        path = self.unit('id = "u1"\ntier = "easy"\nhandoff_file = "h.md"\nwrite = ["app"]\ncheck = "true"\n')
+        code, out, _ = self.case.main(["--unit", path], touch="app/Main.kt")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.case.argv()[-1], "the handoff")
+        [entry] = ledger.entries(self.root)
+        self.assertEqual((entry["unit"], entry["tier"], entry["scope"]["write"], entry["check"]),
+                         ("u1", "easy", ["app"], "true"))
+
+    def test_flags_beside_the_unit_win(self):
+        path = self.unit('id = "u2"\ntier = "easy"\nhandoff = "inline"\nmodel = "from-file"\n')
+        self.case.main(["--unit", path, "--model", "from-flag"])
+        argv = self.case.argv()
+        self.assertEqual((argv[argv.index("-m") + 1], argv[-1]), ("from-flag", "inline"))
+
+    def test_bad_contracts_are_refused(self):
+        for body, msg in (('id = "x"\ntier = "easy"\nhandoff = "h"\ntypo = 1\n', "unknown key"),
+                          ('tier = "easy"\nhandoff = "h"\n', "id is required"),
+                          ('id = "a b"\ntier = "easy"\nhandoff = "h"\n', "may hold only"),
+                          ('id = "x"\ntier = "easy"\n', "one of them"),
+                          ('id = "x"\ntier = "easy"\nhandoff = "h"\non_fail = "retry"\n', "on_fail")):
+            with self.subTest(msg=msg):
+                code, _, err = self.case.main(["--unit", self.unit(body)])
+                self.assertEqual(code, 2)
+                self.assertIn(msg, err)
+
+    def test_continue_names_a_unit(self):
+        self.case.main(["--unit", self.unit('id = "look"\ntier = "easy"\nhandoff = "find it"\nexplore = true\n')])
+        code, _, _ = self.case.main(["--unit", self.unit('id = "do"\ntier = "easy"\nhandoff = "do it"\n'
+                                                         'continue = "look"\nwrite = ["app"]\n', "do.toml")])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.case.argv()[:2], ["exec", "resume"])
+        self.assertEqual(ledger.entries(self.root)[1]["continues"], ledger.entries(self.root)[0]["id"])
+
+    def test_next_tier_reruns_once_per_tier_with_the_failure(self):
+        body = ('id = "esc"\ntier = "medium"\nhandoff = "fix it"\nwrite = ["app"]\nmax_attempts = 1\n'
+                'check = "echo error: still broken; exit 1"\non_fail = "next-tier"\n')
+        code, _, err = self.case.main(["--unit", self.unit(body)])
+        self.assertEqual(code, 5)
+        self.assertIn("failed at medium; running it again at hard", err)
+        tiers = [e["tier"] for e in ledger.entries(self.root)]
+        self.assertEqual(tiers, ["medium", "hard"])
+        last = self.case.argv()[-1]
+        self.assertIn("fix it", last)
+        self.assertIn("ended as check_failed", last)
+        self.assertIn("error: still broken", last)
+
+
 class FailureTest(unittest.TestCase):
     def test_classify(self):
         c = delegate.classify_failure
