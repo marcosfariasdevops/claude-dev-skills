@@ -184,7 +184,7 @@ if touch:
         fh.write("changed")
 for e in ({"type": "thread.started", "thread_id": "t1"},
           {"type": "item.completed", "item": {"type": "command_execution", "command": "ls"}},
-          {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}},
+          {"type": "item.completed", "item": {"type": "agent_message", "text": os.environ.get("FAKE_TEXT", "done")}},
           {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 80,
                                                "output_tokens": 5}}):
     print(json.dumps(e))
@@ -322,11 +322,70 @@ class ScopedRunTest(unittest.TestCase):
         self.assertEqual(code, 5)
         self.assertEqual(ledger.entries(self.root)[0]["status"], "check_failed")
 
+    def explore(self):
+        report = {"summary": "Routes live in app.", "files": [{"path": "app/Main.kt", "why": "the router"}],
+                  "symbols": [{"name": "route", "path": "app/Main.kt", "why": "matches paths"}],
+                  "risks": ["prefix match"], "questions": [], "check": "make test"}
+        os.environ["FAKE_TEXT"] = "```json\n" + json.dumps(report) + "\n```"
+        try:
+            return self.run_unit(["--explore"])
+        finally:
+            del os.environ["FAKE_TEXT"]
+
+    def test_explore_is_read_only_with_a_schema_and_a_short_report(self):
+        code, out, _ = self.explore()
+        self.assertEqual(code, 0)
+        argv = self.argv()
+        self.assertEqual(argv[argv.index("-s") + 1], "read-only")
+        self.assertTrue(argv[argv.index("--output-schema") + 1].endswith("explore-report.schema.json"))
+        self.assertIn("Reply with one JSON object", argv[-1])
+        self.assertIn("  route (app/Main.kt): matches paths", out)
+        self.assertIn("  - prefix match", out)
+        self.assertNotIn("questions:", out)
+        [entry] = ledger.entries(self.root)
+        self.assertEqual((entry["kind"], entry["read_only"], entry["status"]), ("explore", True, "unchecked"))
+        self.assertTrue(os.path.isfile(os.path.join(ledger.run_dir(self.root, entry["id"]), "report.json")))
+
+    def test_continue_resumes_the_exploration_session_to_implement(self):
+        self.explore()
+        first = ledger.entries(self.root)[0]
+        code, out, _ = self.main(["--prompt-file", self.prompt, "--continue", first["id"], "--write", "app"],
+                                 touch="app/Main.kt")
+        self.assertEqual(code, 0)
+        argv = self.argv()
+        self.assertEqual((argv[:2], argv[-2], argv[-1]), (["exec", "resume"], "t1", "add a thing"))
+        self.assertNotIn("--output-schema", argv)
+        self.assertIn('default_permissions="delegate"', argv)
+        again = ledger.entries(self.root)[1]
+        self.assertEqual((again["continues"], again["kind"], again["tier"], again["model"]),
+                         (first["id"], "change", first["tier"], first["model"]))
+
+    def test_continue_refuses_another_engine_and_a_missing_entry(self):
+        self.explore()
+        first = ledger.entries(self.root)[0]
+        code, _, err = self.main(["--prompt-file", self.prompt, "--continue", first["id"], "--engine", "opencode"])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot move", err)
+        self.assertEqual(self.main(["--prompt-file", self.prompt, "--continue", "nope"])[0], 2)
+
     def test_unscoped_resume_keeps_the_sandbox_as_config(self):
         argv = delegate.codex_resume(["codex", "exec", "-C", "/w", "--json", "-m", "m", "-s", "workspace-write", "go"],
                                      "t9", "fix it")
         self.assertEqual(argv, ["codex", "exec", "resume", "--json", "-m", "m", "-c", 'sandbox_mode="workspace-write"',
                                 "t9", "fix it"])
+
+
+class ReportTest(unittest.TestCase):
+    def test_parse_report_takes_json_in_a_fence_or_around_text(self):
+        self.assertEqual(delegate.parse_report('```json\n{"summary": "s"}\n```'), {"summary": "s"})
+        self.assertEqual(delegate.parse_report('Here: {"summary": "s"} done'), {"summary": "s"})
+        self.assertIsNone(delegate.parse_report("no json here"))
+        self.assertIsNone(delegate.parse_report("[1, 2]"))
+
+    def test_render_caps_lists(self):
+        data = {"summary": "s", "files": [{"path": f"f{i}", "why": "w"} for i in range(30)], "check": None}
+        lines = delegate.render_report(data, items=3).splitlines()
+        self.assertEqual(lines, ["s", "files:", "  f0: w", "  f1: w", "  f2: w"])
 
 
 class CheckOutputTest(unittest.TestCase):
@@ -355,6 +414,10 @@ class CheckOutputTest(unittest.TestCase):
         self.assertIn("... 30 more lines in report.md", out)
         self.assertIn("changed: nothing", out)
         self.assertIn("line 39", delegate.summary(entry, "", text, "runs/r1", full=True))
+        entry.update({"check_passed": None, "status": "engine_error", "error": "429 limit"})
+        out = delegate.summary(entry, "", "", "runs/r1")
+        self.assertIn("check: not run  make", out)
+        self.assertIn("error: 429 limit", out)
 
 
 class OpenCodeEngineTest(unittest.TestCase):
@@ -427,7 +490,16 @@ class OpenCodeEngineTest(unittest.TestCase):
         ]
         got = delegate.parse_opencode_events("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
         self.assertEqual(got, {"input_tokens": 11, "cached_tokens": 7, "output_tokens": 6, "cost_usd": 0.0,
-                               "turns": 2, "tool_calls": 1, "session_id": "ses_1", "text": "done"})
+                               "turns": 2, "tool_calls": 1, "session_id": "ses_1", "text": "done",
+                               "error": None})
+
+    def test_parse_events_keeps_the_engine_error(self):
+        line = {"type": "error", "sessionID": "ses_1", "error": {"type": "provider.free-limit",
+                                                                 "message": "Free usage limit reached."}}
+        got = delegate.parse_opencode_events(json.dumps(line))
+        self.assertEqual(got["error"], "provider.free-limit Free usage limit reached.")
+        failed = {"type": "turn.failed", "error": {"message": "stream disconnected"}}
+        self.assertEqual(delegate.parse_events(json.dumps(failed))["error"], "stream disconnected")
 
 
 if __name__ == "__main__":

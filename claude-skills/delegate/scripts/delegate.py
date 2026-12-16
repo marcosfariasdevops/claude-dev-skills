@@ -47,6 +47,21 @@ ORDER = ["easy", "medium", "hard"]
 # why: ultra hands work on to sub-agents and persistent runs open-ended; a delegated unit is bounded, so both stay out
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 PROFILE = "delegate"
+EXPLORE_SCHEMA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates",
+                              "explore-report.schema.json")
+# why: the planner reads this report instead of the code, so it must be short and the same shape every time
+EXPLORE_RULES = """
+
+## Report format
+This is a read-only exploration: change no file. Read only what answers the questions above.
+Reply with one JSON object and nothing else, with these keys:
+- "summary": what the code does where the task lands, at most five sentences.
+- "files": [{"path", "why"}], the files the change would touch or must follow, at most 15.
+- "symbols": [{"name", "path", "why"}], the functions, types or routes involved, at most 15.
+- "risks": what could break, at most 8 short items.
+- "questions": what the planner must decide before the change, at most 5.
+- "check": the command that would prove the change done, or null.
+"""
 CHECK_SERVER = "delegate_check"
 # why: the one free model of OpenCode Zen whose name does not end in -free
 FREE_EXTRA = {"opencode/big-pickle"}
@@ -157,7 +172,7 @@ def filesystem_profile(cwd, plan, write=True):
     return fs
 
 
-def exec_command(codex, spec, prompt, cwd, write=True, plan=None, check=None):
+def exec_command(codex, spec, prompt, cwd, write=True, plan=None, check=None, schema=None):
     """The codex exec argv; the handoff goes last, as the prompt argument."""
     cmd = [codex, "exec", "-C", cwd, "--json", "-m", spec["model"],
            "-c", f"model_reasoning_effort={toml(spec['effort'])}",
@@ -175,6 +190,8 @@ def exec_command(codex, spec, prompt, cwd, write=True, plan=None, check=None):
                 "-c", f"{key}.args={toml([server, cwd, check])}",
                 # why: with approval_policy never, an MCP call that needs approval fails
                 "-c", f'{key}.default_tools_approval_mode="approve"']
+    if schema:
+        cmd += ["--output-schema", schema]
     cmd.append(prompt)
     return cmd
 
@@ -182,7 +199,7 @@ def exec_command(codex, spec, prompt, cwd, write=True, plan=None, check=None):
 def parse_events(stdout):
     """Usage, tool calls and the final message from codex exec --json."""
     usage = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0}
-    tools, text, thread = 0, "", None
+    tools, text, thread, error = 0, "", None, None
     for line in stdout.splitlines():
         try:
             e = json.loads(line)
@@ -191,6 +208,8 @@ def parse_events(stdout):
         kind, item = e.get("type"), e.get("item") or {}
         if kind == "thread.started":
             thread = e.get("thread_id")
+        elif kind in ("error", "turn.failed"):
+            error = e.get("message") or (e.get("error") or {}).get("message") or error
         elif kind == "turn.completed":
             u = e.get("usage") or {}
             usage["input_tokens"] += u.get("input_tokens", 0)
@@ -201,7 +220,8 @@ def parse_events(stdout):
                 text = item.get("text", "")
             elif item.get("type") in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
                 tools += 1
-    return {**usage, "cost_usd": None, "turns": None, "tool_calls": tools, "session_id": thread, "text": text}
+    return {**usage, "cost_usd": None, "turns": None, "tool_calls": tools, "session_id": thread, "text": text,
+            "error": error}
 
 
 def sandbox_prefix(cwd, plan, write=True, home=None, bwrap="bwrap", tmp=True):
@@ -253,7 +273,7 @@ def opencode_command(opencode, spec, prompt, cwd, write=True, plan=None, sandbox
 def parse_opencode_events(stdout):
     """Usage, tool calls and the final message from opencode run --format json."""
     usage = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0}
-    cost, tools, turns, text, session = 0.0, 0, 0, "", None
+    cost, tools, turns, text, session, error = 0.0, 0, 0, "", None, None
     for line in stdout.splitlines():
         try:
             e = json.loads(line)
@@ -272,7 +292,11 @@ def parse_opencode_events(stdout):
             tools += 1
         elif kind == "text":
             text = part.get("text", text)
-    return {**usage, "cost_usd": cost, "turns": turns, "tool_calls": tools, "session_id": session, "text": text}
+        elif kind == "error":
+            err = e.get("error") or {}
+            error = " ".join(x for x in (err.get("type"), err.get("message")) if x) or error
+    return {**usage, "cost_usd": cost, "turns": turns, "tool_calls": tools, "session_id": session, "text": text,
+            "error": error}
 
 
 def codex_resume(cmd, session, prompt):
@@ -361,8 +385,11 @@ def summary(entry, patch, text, run_path, full=False, report_lines=10, files=15)
            + ("" if state in ledger.OK else " - needs Claude"),
            f"run: {entry['id']}  {entry['harness']} {entry['model']}{effort}  tier {entry['tier']}  {r.get('secs')}s  "
            f"tokens in {r.get('input_tokens')} cached {r.get('cached_tokens')} out {r.get('output_tokens')}"]
+    if entry.get("error"):
+        out.append(f"error: {entry['error']}")
     if entry.get("check"):
-        out.append(f"check: {'pass' if entry.get('check_passed') else 'fail'}  {entry['check']}")
+        verdict = {True: "pass", False: "fail", None: "not run"}[entry.get("check_passed")]
+        out.append(f"check: {verdict}  {entry['check']}")
     if entry.get("scope"):
         out.append("guard: " + ("ok" if not entry.get("guard") else "outside the scope: " + ", ".join(entry["guard"])))
     stat = diff_stat(patch)
@@ -378,6 +405,39 @@ def summary(entry, patch, text, run_path, full=False, report_lines=10, files=15)
     out += ["  " + x for x in body] or ["  (none)"]
     out.append(f"artifacts: {run_path}  (ledger.py show {entry['id']} --diff | --log | --check | --report)")
     return "\n".join(out)
+
+
+def parse_report(text):
+    """The exploration report as a dict, or None when the engine did not answer in JSON."""
+    body = text.strip()
+    fence = re.match(r"^```(?:json)?\s*\n(.*)\n```$", body, re.DOTALL)
+    body = fence.group(1) if fence else body
+    start, end = body.find("{"), body.rfind("}")
+    try:
+        data = json.loads(body[start:end + 1]) if start >= 0 else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def render_report(data, items=15):
+    """The exploration report as short text lines."""
+    out = [data.get("summary") or ""]
+    for key, title in (("files", "files"), ("symbols", "symbols")):
+        rows = data.get(key) or []
+        if rows:
+            out.append(f"{title}:")
+            for r in rows[:items]:
+                name = r.get("name")
+                where = f"{name} ({r.get('path')})" if name else r.get("path")
+                out.append(f"  {where}: {r.get('why', '')}")
+    for key in ("risks", "questions"):
+        if data.get(key):
+            out.append(f"{key}:")
+            out += [f"  - {x}" for x in data[key][:items]]
+    if data.get("check"):
+        out.append(f"check: {data['check']}")
+    return "\n".join(x for x in out if x)
 
 
 def add_usage(totals, r):
@@ -400,9 +460,15 @@ def run_check(cwd, command):
     return proc.returncode == 0, proc.stdout
 
 
-def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, replay_of=None):
-    """One delegated run: build the command, run it, guard it, check it, record it."""
+def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, replay_of=None, session=None):
+    """One delegated run: build the command, run it, guard it, check it, record it.
+
+    With a session, the run continues that engine session (an implementation after its exploration).
+    """
     write = not a.read_only
+    explore = getattr(a, "explore", False)
+    if explore:
+        prompt += EXPLORE_RULES
     if a.engine == "opencode":
         if a.background:
             raise ValueError("--background is for the Codex engine only")
@@ -446,12 +512,15 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
             return 3
         a.codex = a.codex or "codex"
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
-        cmd = exec_command(a.codex, spec, prompt, cwd, write=write, plan=plan, check=check)
+        cmd = exec_command(a.codex, spec, prompt, cwd, write=write, plan=plan, check=check,
+                           schema=EXPLORE_SCHEMA if explore else None)
         first = cmd
 
         def resume(session, message):
             return codex_resume(first, session, message)
         parse = parse_events
+    if session:
+        cmd = resume(session, prompt)
     if a.dry_run:
         print(" ".join(cmd[:-1] + ["<handoff>"]))
         return 0
@@ -462,7 +531,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     entry = ledger.new_entry(a.engine, a.tier, spec, read_only=a.read_only, base=ledger.head(cwd),
                              handoff=None if a.no_handoff else ledger.save_handoff(ledger_root, prompt),
                              scope=unit_scope, read_block=not a.no_read_block, check=check, replay_of=replay_of)
-    entry.update({"status": None, "attempts": 0})
+    entry.update({"status": None, "attempts": 0, "kind": "explore" if explore else "change",
+                  "continues": getattr(a, "continue_from", None)})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
@@ -477,6 +547,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         stderr += proc.stderr
         result = parse(proc.stdout)
         text, session = result.pop("text") or text, result.get("session_id") or session
+        error = result.pop("error", None)
+        entry["error"] = error[:300] if error else None
         add_usage(totals, result)
         entry["guard"] = scoping.guard(cwd, unit_scope, before) if unit_scope else []
         if proc.returncode:
@@ -511,6 +583,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     rid = entry["id"]
     ledger.save_artifact(ledger_root, rid, "events.jsonl", "".join(events))
     ledger.save_artifact(ledger_root, rid, "report.md", text)
+    report = parse_report(text) if explore else None
+    if report:
+        ledger.save_artifact(ledger_root, rid, "report.json", json.dumps(report, indent=2))
+        text = render_report(report)
     ledger.save_artifact(ledger_root, rid, "diff.patch", patch)
     if check_log:
         ledger.save_artifact(ledger_root, rid, "check.log", check_log)
@@ -520,7 +596,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     if a.json:
         print(json.dumps({**entry, "text": text}, indent=2, sort_keys=True))
     else:
-        print(summary(entry, patch, text, os.path.relpath(ledger.run_dir(ledger_root, rid), ledger_root), full=a.full))
+        print(summary(entry, patch, text, os.path.relpath(ledger.run_dir(ledger_root, rid), ledger_root),
+                      full=a.full or bool(report), report_lines=60 if explore else 10))
         if proc.returncode and proc.stderr:
             print(proc.stderr[-2000:], file=sys.stderr)
     print(f"{NAME}: ledger entry {rid} in {os.path.relpath(path, ledger_root)}", file=sys.stderr)
@@ -572,12 +649,34 @@ def replay(a, root):
         return execute(a, spec, prompt, None, tree, root, unit_scope or None, check, replay_of=entry["id"])
 
 
+def continued_entry(a):
+    """The ledger entry --continue names; its session, engine, tier and model carry over."""
+    try:
+        root = scoping.repo_root(os.path.abspath(a.cwd))
+    except ValueError:
+        raise ValueError("--continue needs a git repository")
+    entry = ledger.find(root, a.continue_from)
+    if not entry:
+        raise ValueError(f"no ledger entry {a.continue_from}")
+    if entry["harness"] not in ENGINES:
+        raise ValueError(f"entry {a.continue_from} ran on {entry['harness']}, not an engine of this skill")
+    if not (entry.get("result") or {}).get("session_id"):
+        raise ValueError(f"entry {a.continue_from} recorded no session to continue")
+    if a.engine and a.engine != entry["harness"]:
+        raise ValueError(f"entry {a.continue_from} ran on {entry['harness']}; a session cannot move to {a.engine}")
+    return entry
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("tier", nargs="?", choices=ORDER)
     p.add_argument("--prompt-file", help="the handoff prompt")
     p.add_argument("--cwd", default=os.getcwd(), help="the worktree Codex works in")
     p.add_argument("--read-only", action="store_true", help="no edits: diagnosis, research, review")
+    p.add_argument("--explore", action="store_true",
+                   help="read-only exploration that answers with a fixed, short report (templates/explore.md)")
+    p.add_argument("--continue", dest="continue_from", metavar="ID",
+                   help="continue the engine session of a ledger entry (e.g. implement after --explore)")
     p.add_argument("--engine", choices=ENGINES, help="who implements: opencode (free models, the default) or codex")
     p.add_argument("--allow-paid", action="store_true", help="opencode: allow a model that is not free")
     p.add_argument("--no-sandbox", action="store_true", help="opencode: skip bubblewrap; the scope is then only checked after the run")
@@ -606,6 +705,13 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     try:
+        if a.explore:
+            a.read_only = True
+        if a.continue_from and not a.replay:
+            continued = continued_entry(a)
+            a.tier = a.tier or continued["tier"]
+            a.engine = continued["harness"]
+            a.model = a.model or continued["model"]
         if not a.replay:
             a.engine = a.engine or default_engine()
         tiers = load_tiers(tiers_path(a.tiers), a.engine) if a.engine else None
@@ -645,7 +751,9 @@ def main(argv=None):
             raise ValueError("a scope needs a git repository")
         unit_scope = scoping.resolve_scope(root, a.scope, a.write, a.read) if root else scoping.Scope()
         check = a.check or unit_scope.check
-        return execute(a, tier_spec(tiers, a), prompt, prompt_file, cwd, root, unit_scope or None, check)
+        session = continued["result"]["session_id"] if a.continue_from else None
+        return execute(a, tier_spec(tiers, a), prompt, prompt_file, cwd, root, unit_scope or None, check,
+                       session=session)
     except ValueError as e:
         print(f"{NAME}: {e}", file=sys.stderr)
         return 2
