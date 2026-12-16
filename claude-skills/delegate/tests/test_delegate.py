@@ -816,6 +816,70 @@ class JobTest(unittest.TestCase):
         self.assertEqual(self.case.main(["--collect", "nope"])[0], 2)
 
 
+class BatchTest(unittest.TestCase):
+    def setUp(self):
+        self.case = ScopedRunTest("run")
+        self.case.setUp()
+        self.root = self.case.root
+        self.dir = tempfile.mkdtemp()
+
+    def unit(self, uid, check="true", deps=(), extra=""):
+        path = os.path.join(self.dir, f"{uid}.toml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f'id = "{uid}"\ntier = "easy"\nhandoff = "do {uid}"\nwrite = ["app"]\ncheck = "{check}"\n'
+                     f'max_attempts = 1\ndepends_on = {json.dumps(list(deps))}\n{extra}')
+        return path
+
+    def test_units_run_after_their_dependencies_and_failures_block_dependents(self):
+        self.unit("a")
+        self.unit("b", deps=["a"])
+        self.unit("c", check="false")
+        self.unit("d", deps=["c"])
+        code, out, err = self.case.main(["--batch", self.dir, "--parallel", "3"], touch="app/Main.kt")
+        self.assertEqual(code, 1)
+        self.assertIn("batch ", out)
+        self.assertIn("passed 2, failed 1, blocked 1", out)
+        self.assertIn("  b: passed  status: passed", out)
+        self.assertIn("  c: failed (exit 5)", out)
+        self.assertIn("  d: blocked", out)
+        units = [e["unit"] for e in ledger.entries(self.root)]
+        self.assertLess(units.index("a"), units.index("b"))
+        self.assertNotIn("d", units)
+
+    def test_plan_refuses_cycles_unknown_dependencies_and_duplicates(self):
+        self.unit("a", deps=["b"])
+        self.unit("b", deps=["a"])
+        code, _, err = self.case.main(["--batch", self.dir])
+        self.assertEqual(code, 2)
+        self.assertIn("dependency cycle among a, b", err)
+        with self.assertRaisesRegex(ValueError, "not in the batch"):
+            delegate.batch_plan([self.unit("x", deps=["nope"])], self.root)
+        dup = os.path.join(self.dir, "x2.toml")
+        with open(dup, "w", encoding="utf-8") as fh:
+            fh.write('id = "x"\ntier = "easy"\nhandoff = "h"\n')
+        with self.assertRaisesRegex(ValueError, "unit x is in"):
+            delegate.batch_plan([os.path.join(self.dir, "x.toml"), dup], self.root)
+
+    def test_clash(self):
+        u = lambda tree, write=None: {"tree": tree, "write": write}  # noqa: E731
+        self.assertTrue(delegate.clash(u("/t"), u("/t", ["a"])))
+        self.assertTrue(delegate.clash(u("/t1", ["app/"]), u("/t2", ["app/feed"])))
+        self.assertFalse(delegate.clash(u("/t1", ["app"]), u("/t2", ["application"])))
+        self.assertFalse(delegate.clash(u("/t1"), u("/t2", ["app"])))
+
+    def test_batch_flags_drop_its_own(self):
+        self.assertEqual(delegate.batch_flags(["--batch", "a", "b", "--parallel", "2", "--cwd", "/x", "--plan", "go"]),
+                         ["--plan", "go"])
+
+    def test_submitted_batch_runs_detached(self):
+        self.unit("a")
+        code, out, _ = self.case.main(["--batch", self.dir, "--submit"], touch="app/Main.kt")
+        job = out.split()[1]
+        code, out, _ = self.case.main(["--wait", job])
+        self.assertEqual(code, 0)
+        self.assertIn("passed 1, failed 0, blocked 0", out)
+
+
 class FailureTest(unittest.TestCase):
     def test_classify(self):
         c = delegate.classify_failure
