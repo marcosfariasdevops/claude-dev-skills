@@ -172,6 +172,69 @@ def load_routing(path, plan=None, env=None):
     return name, tiers
 
 
+def load_identities(path):
+    """[identities."<provider or model>"] name and email from the routing file, for Co-authored-by; none without it."""
+    if not path or not os.path.isfile(path):
+        return {}
+    with open(path, "rb") as fh:
+        return tomllib.load(fh).get("identities") or {}
+
+
+PROTECTED = {"main", "master", "dev", "develop"}
+
+
+def trailers(entry, orchestrator=None, identities=None):
+    """The commit trailers of a ledger entry: who ran it, on which model, how it went."""
+    identities = identities or {}
+    provider = entry.get("provider")
+    out = []
+    for model in entry.get("models") or [entry["model"]]:
+        who = identities.get(model) or identities.get(provider or "") or {}
+        if who.get("email"):
+            out.append(("Co-authored-by", f"{who.get('name') or model} <{who['email']}>"))
+    out.append(("AI-Executor", entry["harness"]))
+    for model in entry.get("models") or [entry["model"]]:
+        out.append(("AI-Model", f"{provider}/{model}" if provider and not model.startswith(provider + "/") else model))
+    if orchestrator:
+        out.append(("AI-Orchestrator", orchestrator))
+    if entry.get("reviewer"):
+        out.append(("AI-Reviewer", entry["reviewer"]))
+    out += [("AI-Delegation-ID", entry["id"]), ("AI-Attempts", str(entry.get("attempts", 1))),
+            ("AI-Validation", ledger.status(entry))]
+    return out
+
+
+def with_trailers(cwd, message, pairs):
+    """The message with the trailers added through git, which keeps the ones already there and skips repeats."""
+    cmd = ["git", "-C", cwd, "interpret-trailers", "--if-exists", "addIfDifferent"]
+    for key, value in pairs:
+        cmd += ["--trailer", f"{key}: {value}"]
+    return subprocess.run(cmd, input=message, capture_output=True, text=True, check=True).stdout
+
+
+def commit_unit(cwd, ledger_root, entry, paths, message, pairs):
+    """Commit the unit's changes and its ledger line on the current branch. (ok, sha or the reason it did not)"""
+    git = ["git", "-C", cwd]
+    branch = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if branch in PROTECTED or branch == "HEAD":
+        return False, f"not committing on {branch!r}: run the unit on its own branch"
+    meta = [os.path.relpath(p, cwd) for p in (ledger.ledger_path(ledger_root), os.path.join(ledger_root, ledger.DIR,
+            ".gitignore")) + ((ledger.handoff_path(ledger_root, entry["handoff"]),) if entry.get("handoff") else ())
+            if os.path.exists(p) and not os.path.relpath(p, cwd).startswith("..")]
+    # why: files the check made (caches, build output) stay out when the repository ignores them
+    ignored = set(subprocess.run(git + ["check-ignore", "--stdin"], input="\n".join(paths), capture_output=True,
+                                 text=True).stdout.split("\n"))
+    files = [p for p in paths if p not in ignored] + meta
+    add = subprocess.run(git + ["add", "-A", "--", *files], capture_output=True, text=True)
+    if add.returncode:
+        return False, add.stderr.strip()[-300:]
+    done = subprocess.run(git + ["commit", "-q", "-F", "-"], input=with_trailers(cwd, message, pairs),
+                          capture_output=True, text=True)
+    if done.returncode:
+        return False, (done.stderr or done.stdout).strip()[-300:]
+    return True, subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
 def check_billing(spec, allow_paid=False):
     """Only free and subscription (flat) models run on their own; per-token (metered) ones need --allow-paid."""
     if "billing" not in spec:
@@ -748,11 +811,18 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     if stderr:
         ledger.save_artifact(ledger_root, rid, "stderr.log", stderr)
     path = ledger.record(ledger_root, entry)
+    committed = None
+    if getattr(a, "commit", None) and ledger.status(entry) in ledger.OK and write and changed:
+        message = a.commit + (f"\n\n{a.commit_body}" if a.commit_body else "") + "\n"
+        pairs = trailers(entry, a.orchestrator, load_identities(routing_path()))
+        committed = commit_unit(cwd, ledger_root, entry, changed, message, pairs)
     if a.json:
         print(json.dumps({**entry, "text": text}, indent=2, sort_keys=True))
     else:
         print(summary(entry, patch, text, os.path.relpath(ledger.run_dir(ledger_root, rid), ledger_root),
                       full=a.full or bool(report), report_lines=60 if explore else 10))
+        if committed:
+            print(f"commit: {committed[1]}" if committed[0] else f"commit: not made: {committed[1]}")
         if code and stderr:
             print(stderr[-2000:], file=sys.stderr)
     print(f"{NAME}: ledger entry {rid} in {os.path.relpath(path, ledger_root)}", file=sys.stderr)
@@ -767,6 +837,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     if entry["check_passed"] is False:
         print(f"{NAME}: the check failed ({entry['status']}): {check}", file=sys.stderr)
         return 5
+    if committed and not committed[0]:
+        return 6
     return 0
 
 
@@ -855,6 +927,13 @@ def main(argv=None):
                    help="retries of a transient engine error (rate limit, network) before a fallback model (default 2)")
     p.add_argument("--max-wait", type=int, default=300, metavar="SECS",
                    help="longest wait before a retry; a longer retry-after goes to the fallback model (default 300)")
+    p.add_argument("--commit", metavar="SUBJECT",
+                   help="when the unit passes, commit its changes and ledger line on the current (unit) branch")
+    p.add_argument("--commit-body", metavar="TEXT", help="with --commit: the message body (e.g. Refs #n)")
+    p.add_argument("--orchestrator", default=os.environ.get("DELEGATE_ORCHESTRATOR"),
+                   help="who planned the unit, for the AI-Orchestrator trailer (else $DELEGATE_ORCHESTRATOR)")
+    p.add_argument("--trailers", dest="trailers_of", metavar="ID",
+                   help="print the commit trailers of a ledger entry, for a commit made by hand")
     p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
@@ -899,6 +978,17 @@ def main(argv=None):
     except (ValueError, json.JSONDecodeError) as e:
         print(f"{NAME}: {e}", file=sys.stderr)
         return 2
+    if a.trailers_of:
+        try:
+            root = scoping.repo_root(os.path.abspath(a.cwd))
+        except ValueError:
+            root = None
+        entry = ledger.find(root, a.trailers_of) if root else None
+        if not entry:
+            print(f"{NAME}: no ledger entry {a.trailers_of}", file=sys.stderr)
+            return 2
+        print("\n".join(f"{k}: {v}" for k, v in trailers(entry, a.orchestrator, load_identities(routing_path()))))
+        return 0
     if a.show_models:
         print("\n".join(free_models(os.environ.get("OPENCODE_BIN") or "opencode")))
         return 0

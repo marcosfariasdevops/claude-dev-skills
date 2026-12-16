@@ -572,6 +572,72 @@ class RoutingTest(unittest.TestCase):
         delegate.check_billing({"model": "legacy"})
 
 
+class CommitTest(unittest.TestCase):
+    def setUp(self):
+        self.case = ScopedRunTest("run")
+        self.case.setUp()
+        self.root = self.case.root
+        for key, value in (("user.name", "Dev"), ("user.email", "dev@example.org")):
+            subprocess.run(["git", "-C", self.root, "config", key, value], check=True)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.root, *args], capture_output=True, text=True).stdout
+
+    def test_passed_unit_is_committed_with_trailers_on_its_branch(self):
+        self.git("checkout", "-q", "-b", "feat/1-thing")
+        code, out, _ = self.case.run_unit(["--write", "app", "--check", "true", "--commit", "feat(app): a thing",
+                                           "--commit-body", "Refs #1", "--orchestrator", "claude-code/opus"],
+                                          touch="app/Main.kt")
+        self.assertEqual(code, 0)
+        self.assertIn("commit: ", out)
+        msg = self.git("log", "-1", "--format=%B")
+        entry = ledger.entries(self.root)[0]
+        for line in ("feat(app): a thing", "Refs #1", "AI-Executor: codex", "AI-Model: gpt-6.2-sol",
+                     "AI-Orchestrator: claude-code/opus", f"AI-Delegation-ID: {entry['id']}", "AI-Attempts: 1",
+                     "AI-Validation: passed"):
+            self.assertIn(line, msg)
+        self.assertNotIn("Co-authored-by", msg)
+        self.assertEqual(self.git("log", "-1", "--format=%an"), "Dev\n")
+        files = self.git("show", "--name-only", "--format=", "HEAD").split()
+        self.assertIn("app/Main.kt", files)
+        self.assertIn(".agent-delegate/ledger.jsonl", files)
+        self.assertIn(f".agent-delegate/handoffs/{entry['handoff']}.md", files)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_protected_branch_is_not_committed_to(self):
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.assertIn(branch, delegate.PROTECTED)
+        code, out, _ = self.case.run_unit(["--write", "app", "--commit", "feat: x"], touch="app/Main.kt")
+        self.assertEqual(code, 6)
+        self.assertIn(f"commit: not made: not committing on '{branch}'", out)
+
+    def test_failed_unit_is_not_committed(self):
+        self.git("checkout", "-q", "-b", "feat/2")
+        head = self.git("rev-parse", "HEAD")
+        code, _, _ = self.case.run_unit(["--write", "app", "--check", "false", "--max-attempts", "1",
+                                         "--commit", "feat: x"], touch="app/Main.kt")
+        self.assertEqual((code, self.git("rev-parse", "HEAD")), (5, head))
+
+    def test_trailers_add_configured_identities_and_keep_existing_ones(self):
+        entry = {"id": "e1", "harness": "opencode", "model": "glm-x", "models": ["glm-x", "free-y"],
+                 "provider": "go", "attempts": 2, "status": "passed"}
+        pairs = delegate.trailers(entry, "claude-code/opus", {"go": {"name": "GLM", "email": "glm@example.org"}})
+        self.assertIn(("Co-authored-by", "GLM <glm@example.org>"), pairs)
+        self.assertIn(("AI-Model", "go/glm-x"), pairs)
+        self.assertIn(("AI-Model", "go/free-y"), pairs)
+        msg = delegate.with_trailers(self.root, "feat: x\n\nCo-authored-by: GLM <glm@example.org>\n", pairs)
+        self.assertEqual(msg.count("Co-authored-by: GLM <glm@example.org>"), 1)
+        self.assertIn("AI-Attempts: 2", msg)
+
+    def test_trailers_flag_prints_them_for_a_manual_commit(self):
+        self.case.run_unit(["--write", "app"], touch="app/Main.kt")
+        entry = ledger.entries(self.root)[0]
+        code, out, _ = self.case.main(["--trailers", entry["id"]])
+        self.assertEqual(code, 0)
+        self.assertIn(f"AI-Delegation-ID: {entry['id']}", out)
+        self.assertIn("AI-Validation: unchecked", out)
+
+
 class FailureTest(unittest.TestCase):
     def test_classify(self):
         c = delegate.classify_failure
