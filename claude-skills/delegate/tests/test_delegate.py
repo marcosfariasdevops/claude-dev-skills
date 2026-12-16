@@ -175,15 +175,27 @@ class ExecCommandTest(unittest.TestCase):
 
 
 FAKE = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 with open(os.environ["FAKE_ARGV"], "w") as fh:
     json.dump(sys.argv[1:], fh)
+with open(os.environ["FAKE_ARGV"] + ".all", "a") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\n")
+count = os.environ["FAKE_ARGV"] + ".n"
+n = int(open(count).read()) if os.path.exists(count) else 0
+open(count, "w").write(str(n + 1))
+print(json.dumps({"type": "thread.started", "thread_id": "t1"}), flush=True)
+steps = json.loads(os.environ.get("FAKE_STEPS", "[]"))
+step = steps[n] if n < len(steps) else None
+if step and step[0] == "fail":
+    print(json.dumps({"type": "turn.failed", "error": {"message": step[1]}}))
+    sys.exit(1)
+if step and step[0] == "sleep":
+    time.sleep(step[1])
 touch = os.environ.get("FAKE_TOUCH")
 if touch:
     with open(touch, "a") as fh:
         fh.write("changed")
-for e in ({"type": "thread.started", "thread_id": "t1"},
-          {"type": "item.completed", "item": {"type": "command_execution", "command": "ls"}},
+for e in ({"type": "item.completed", "item": {"type": "command_execution", "command": "ls"}},
           {"type": "item.completed", "item": {"type": "agent_message", "text": os.environ.get("FAKE_TEXT", "done")}},
           {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 80,
                                                "output_tokens": 5}}):
@@ -229,7 +241,7 @@ class ScopedRunTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         try:
             with redirect_stdout(out), redirect_stderr(err):
-                code = delegate.main(argv + ["--cwd", self.root, "--tiers", "/nonexistent"])
+                code = delegate.main(argv + ["--cwd", self.root] + ([] if "--tiers" in argv else ["--tiers", "/nonexistent"]))
         finally:
             for k, v in old.items():
                 if v is None:
@@ -368,11 +380,110 @@ class ScopedRunTest(unittest.TestCase):
         self.assertIn("cannot move", err)
         self.assertEqual(self.main(["--prompt-file", self.prompt, "--continue", "nope"])[0], 2)
 
+    def steps(self, steps, extra, touch=None):
+        os.environ["FAKE_STEPS"] = json.dumps(steps)
+        slept = []
+        old_sleep, delegate.SLEEP = delegate.SLEEP, slept.append
+        try:
+            code, out, err = self.run_unit(extra, touch)
+        finally:
+            delegate.SLEEP = old_sleep
+            del os.environ["FAKE_STEPS"]
+        return code, out, err, slept
+
+    def all_argv(self):
+        with open(self.argv_file + ".all", encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh]
+
+    def tiers(self, fallback):
+        path = os.path.join(tempfile.mkdtemp(), "tiers.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"codex": {"easy": {"fallback": fallback}}}, fh)
+        return ["--tiers", path]
+
+    def test_transient_error_waits_and_retries(self):
+        code, out, _, slept = self.steps([["fail", "429 Too Many Requests"]], ["--write", "app"])
+        self.assertEqual((code, slept), (0, [30]))
+        [entry] = ledger.entries(self.root)
+        self.assertEqual((entry["status"], entry["rounds"], entry["retries"], entry["attempts"]),
+                         ("unchecked", 2, 1, 1))
+
+    def test_used_up_model_falls_back_without_waiting(self):
+        code, _, err, slept = self.steps([["fail", "usage limit reached"]], ["--write", "app"] + self.tiers(["fb-1"]))
+        self.assertEqual((code, slept), (0, []))
+        self.assertIn("falling back to fb-1", err)
+        second = self.all_argv()[1]
+        self.assertEqual(second[second.index("-m") + 1], "fb-1")
+        self.assertEqual(ledger.entries(self.root)[0]["models"], ["gpt-6.2-sol", "fb-1"])
+
+    def test_retries_are_bounded_and_end_in_engine_error(self):
+        code, out, _, slept = self.steps([["fail", "503 unavailable"]] * 5, ["--write", "app", "--max-retries", "2"])
+        self.assertEqual((code, slept), (1, [30, 120]))
+        self.assertIn("status: engine_error - needs Claude", out)
+        self.assertIn("error: 503 unavailable", out)
+        self.assertIn("recovered: 2 retries, models gpt-6.2-sol", out)
+
+    def test_other_errors_are_not_retried(self):
+        code, _, _, slept = self.steps([["fail", "invalid handoff"]], ["--write", "app"] + self.tiers(["fb-1"]))
+        self.assertEqual((code, slept, len(self.all_argv())), (1, [], 1))
+
+    def test_timeout_resumes_once_to_finish(self):
+        code, out, _, _ = self.steps([["sleep", 5]], ["--write", "app", "--timeout", "1"])
+        self.assertEqual(code, 0)
+        second = self.all_argv()[1]
+        self.assertEqual(second[:2], ["exec", "resume"])
+        self.assertIn("time limit", second[-1])
+        self.assertEqual(ledger.entries(self.root)[0]["rounds"], 2)
+
+    def test_second_timeout_stops_the_unit(self):
+        code, out, _, _ = self.steps([["sleep", 5], ["sleep", 5]], ["--write", "app", "--timeout", "1"])
+        self.assertEqual(code, 124)
+        self.assertIn("status: timeout", out)
+
+    def test_lost_session_starts_fresh_with_the_last_failure(self):
+        marker = os.path.join(tempfile.mkdtemp(), "seen")
+        check = f"test -f {marker} || {{ touch {marker}; echo 'error: boom'; exit 1; }}"
+        code, _, _, _ = self.steps([None, ["fail", "session t1 not found"]], ["--write", "app", "--check", check])
+        self.assertEqual(code, 0)
+        third = self.all_argv()[2]
+        self.assertEqual(third[0], "exec")
+        self.assertNotEqual(third[1], "resume")
+        self.assertIn("An earlier round failed", third[-1])
+        self.assertIn("error: boom", third[-1])
+
     def test_unscoped_resume_keeps_the_sandbox_as_config(self):
         argv = delegate.codex_resume(["codex", "exec", "-C", "/w", "--json", "-m", "m", "-s", "workspace-write", "go"],
                                      "t9", "fix it")
         self.assertEqual(argv, ["codex", "exec", "resume", "--json", "-m", "m", "-c", 'sandbox_mode="workspace-write"',
                                 "t9", "fix it"])
+
+
+class FailureTest(unittest.TestCase):
+    def test_classify(self):
+        c = delegate.classify_failure
+        self.assertEqual(c("provider.free-limit Free usage limit reached"), "limit")
+        self.assertEqual(c("429 rate limit exceeded"), "transient")
+        self.assertEqual(c("stream disconnected before completion"), "transient")
+        self.assertEqual(c("Session ses_9 not found"), "session")
+        self.assertEqual(c("syntax error in prompt"), "other")
+        self.assertEqual(c(None), "other")
+
+    def test_backoff(self):
+        self.assertEqual([delegate.backoff(i) for i in range(5)], [30, 120, 480, 480, 480])
+        self.assertEqual(delegate.backoff(0, 12.5), 12)
+
+    def test_opencode_fallbacks_must_be_free(self):
+        d = tempfile.mkdtemp()
+        prompt, tiers = os.path.join(d, "p.md"), os.path.join(d, "tiers.json")
+        open(prompt, "w").close()
+        with open(tiers, "w", encoding="utf-8") as fh:
+            json.dump({"opencode": {"easy": {"fallback": ["opencode/x-free", "opencode/paid"]}}}, fh)
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            code = delegate.main(["easy", "--engine", "opencode", "--prompt-file", prompt, "--cwd", d,
+                                  "--tiers", tiers, "--dry-run"])
+        self.assertEqual(code, 2)
+        self.assertIn("opencode/paid is not a free OpenCode model", err.getvalue())
 
 
 class ReportTest(unittest.TestCase):
@@ -491,13 +602,15 @@ class OpenCodeEngineTest(unittest.TestCase):
         got = delegate.parse_opencode_events("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
         self.assertEqual(got, {"input_tokens": 11, "cached_tokens": 7, "output_tokens": 6, "cost_usd": 0.0,
                                "turns": 2, "tool_calls": 1, "session_id": "ses_1", "text": "done",
-                               "error": None})
+                               "error": None, "retry_after": None})
 
     def test_parse_events_keeps_the_engine_error(self):
         line = {"type": "error", "sessionID": "ses_1", "error": {"type": "provider.free-limit",
                                                                  "message": "Free usage limit reached."}}
         got = delegate.parse_opencode_events(json.dumps(line))
         self.assertEqual(got["error"], "provider.free-limit Free usage limit reached.")
+        line["error"]["retryAfterMs"] = 3846000
+        self.assertEqual(delegate.parse_opencode_events(json.dumps(line))["retry_after"], 3846)
         failed = {"type": "turn.failed", "error": {"message": "stream disconnected"}}
         self.assertEqual(delegate.parse_events(json.dumps(failed))["error"], "stream disconnected")
 

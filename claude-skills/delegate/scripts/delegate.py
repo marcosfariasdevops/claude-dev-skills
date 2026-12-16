@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -273,7 +274,7 @@ def opencode_command(opencode, spec, prompt, cwd, write=True, plan=None, sandbox
 def parse_opencode_events(stdout):
     """Usage, tool calls and the final message from opencode run --format json."""
     usage = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0}
-    cost, tools, turns, text, session, error = 0.0, 0, 0, "", None, None
+    cost, tools, turns, text, session, error, retry_after = 0.0, 0, 0, "", None, None, None
     for line in stdout.splitlines():
         try:
             e = json.loads(line)
@@ -295,8 +296,9 @@ def parse_opencode_events(stdout):
         elif kind == "error":
             err = e.get("error") or {}
             error = " ".join(x for x in (err.get("type"), err.get("message")) if x) or error
+            retry_after = (err.get("retryAfterMs") or 0) / 1000 or retry_after
     return {**usage, "cost_usd": cost, "turns": turns, "tool_calls": tools, "session_id": session, "text": text,
-            "error": error}
+            "error": error, "retry_after": retry_after}
 
 
 def codex_resume(cmd, session, prompt):
@@ -381,12 +383,15 @@ def summary(entry, patch, text, run_path, full=False, report_lines=10, files=15)
     """The compact result the orchestrator reads; the artifacts hold the rest."""
     r, state = entry["result"], ledger.status(entry)
     effort = f"/{entry['effort']}" if entry.get("effort") else ""
-    out = [f"status: {state} after {entry.get('attempts', 1)} attempt(s)"
+    attempts = entry.get("attempts", 1)
+    out = [f"status: {state}" + (f" after {attempts} attempt(s)" if attempts else "")
            + ("" if state in ledger.OK else " - needs Claude"),
            f"run: {entry['id']}  {entry['harness']} {entry['model']}{effort}  tier {entry['tier']}  {r.get('secs')}s  "
            f"tokens in {r.get('input_tokens')} cached {r.get('cached_tokens')} out {r.get('output_tokens')}"]
     if entry.get("error"):
         out.append(f"error: {entry['error']}")
+    if entry.get("retries") or len(entry.get("models") or []) > 1:
+        out.append(f"recovered: {entry.get('retries', 0)} retries, models " + " -> ".join(entry.get("models") or []))
     if entry.get("check"):
         verdict = {True: "pass", False: "fail", None: "not run"}[entry.get("check_passed")]
         out.append(f"check: {verdict}  {entry['check']}")
@@ -440,6 +445,42 @@ def render_report(data, items=15):
     return "\n".join(x for x in out if x)
 
 
+TIMEOUT_PROMPT = ("This round was stopped at its time limit. Finish the unit with the smallest change that "
+                  "completes it, without starting anything new, then report as before.")
+# why: an engine reports failures as free text; these words separate what a wait or another model can fix
+FAILURE_KINDS = [
+    ("session", re.compile(r"session.{0,40}(not found|invalid|no such|does not exist|unknown)", re.IGNORECASE)),
+    ("limit", re.compile(r"free.?limit|usage limit|quota|insufficient|billing|credit", re.IGNORECASE)),
+    ("transient", re.compile(r"\b429\b|rate.?limit|overloaded|\b5\d\d\b|timed? ?out|timeout|ECONNRESET|connection"
+                             r"|network|disconnected|unavailable|temporar", re.IGNORECASE)),
+]
+BACKOFF = [30, 120, 480]
+SLEEP = time.sleep
+
+
+def classify_failure(text):
+    """session, limit, transient or other: what kind of engine failure the text reports."""
+    return next((kind for kind, pattern in FAILURE_KINDS if pattern.search(text or "")), "other")
+
+
+def backoff(retries, retry_after=None):
+    """Seconds to wait before the next try: the engine's own retry-after when it gives one."""
+    return int(retry_after) if retry_after else BACKOFF[min(retries, len(BACKOFF) - 1)]
+
+
+def run_engine(cmd, cwd, timeout=None):
+    """Run one engine round; past the timeout its whole process group is killed. (code, stdout, stderr, timed_out)"""
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                            text=True, errors="replace", start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err, False
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, err = proc.communicate()
+        return 124, out or "", err or "", True
+
+
 def add_usage(totals, r):
     for k in ("input_tokens", "cached_tokens", "output_tokens", "tool_calls"):
         totals[k] += r.get(k) or 0
@@ -473,7 +514,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         if a.background:
             raise ValueError("--background is for the Codex engine only")
         if not a.allow_paid:
-            check_free(spec)
+            for model in [spec["model"]] + list(spec.get("fallback") or []):
+                check_free({"model": model})
         opencode = os.environ.get("OPENCODE_BIN") or shutil.which("opencode")
         bwrap = shutil.which("bwrap")
         if not a.dry_run and not opencode:
@@ -484,12 +526,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
                   "Install it, or pass --no-sandbox to rely on the post-run guard only", file=sys.stderr)
             return 3
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
-        cmd = opencode_command(opencode or "opencode", spec, prompt, cwd, write=write, plan=plan,
-                               sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap")
 
-        def resume(session, message):
-            return opencode_command(opencode or "opencode", spec, message, cwd, write=write, plan=plan,
-                                    sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap", session=session)
+        def build(model_spec, message, thread=None):
+            return opencode_command(opencode or "opencode", model_spec, message, cwd, write=write, plan=plan,
+                                    sandbox=not a.no_sandbox, bwrap=bwrap or "bwrap", session=thread)
         parse = parse_opencode_events
     elif a.background:
         if unit_scope or check:
@@ -512,15 +552,13 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
             return 3
         a.codex = a.codex or "codex"
         plan = scoping.plan(cwd, unit_scope, read_block=not a.no_read_block) if unit_scope else None
-        cmd = exec_command(a.codex, spec, prompt, cwd, write=write, plan=plan, check=check,
-                           schema=EXPLORE_SCHEMA if explore else None)
-        first = cmd
 
-        def resume(session, message):
-            return codex_resume(first, session, message)
+        def build(model_spec, message, thread=None):
+            cmd = exec_command(a.codex, model_spec, message, cwd, write=write, plan=plan, check=check,
+                               schema=EXPLORE_SCHEMA if explore else None)
+            return codex_resume(cmd, thread, message) if thread else cmd
         parse = parse_events
-    if session:
-        cmd = resume(session, prompt)
+    cmd = build(spec, prompt, session)
     if a.dry_run:
         print(" ".join(cmd[:-1] + ["<handoff>"]))
         return 0
@@ -532,31 +570,64 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
                              handoff=None if a.no_handoff else ledger.save_handoff(ledger_root, prompt),
                              scope=unit_scope, read_block=not a.no_read_block, check=check, replay_of=replay_of)
     entry.update({"status": None, "attempts": 0, "kind": "explore" if explore else "change",
-                  "continues": getattr(a, "continue_from", None)})
+                  "continues": getattr(a, "continue_from", None), "rounds": 0, "retries": 0,
+                  "models": [spec["model"]]})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
               "tool_calls": 0}
-    events, stderr, check_log, text, session, seen = [], "", "", "", None, set()
+    events, stderr, check_log, text, seen = [], "", "", "", set()
+    fallbacks, current, message, timed_out_once = list(spec.get("fallback") or []), dict(spec), prompt, False
+    code, last_failure = 0, ""
     max_attempts = max(1, a.max_attempts)
-    # why: a failed check goes back to the same engine session, so the orchestrator is not in the fix loop
-    for attempt in range(1, max_attempts + 1):
-        entry["attempts"] = attempt
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        events.append(proc.stdout)
-        stderr += proc.stderr
-        result = parse(proc.stdout)
+    # why: every failure the engine can get past on its own (a failed check, a timeout, a transient error, a used-up
+    # model) is handled here, bounded, so only a decision goes back to the orchestrator
+    while True:
+        entry["rounds"] += 1
+        code, out, err, timed_out = run_engine(cmd, cwd, a.timeout or None)
+        events.append(out)
+        stderr += err
+        result = parse(out)
         text, session = result.pop("text") or text, result.get("session_id") or session
-        error = result.pop("error", None)
-        entry["error"] = error[:300] if error else None
+        error, retry_after = result.pop("error", None), result.pop("retry_after", None)
+        entry["error"] = (error or (err.strip().splitlines() or [""])[-1] if code else None) or None
+        entry["error"] = entry["error"][:300] if entry["error"] else None
         add_usage(totals, result)
         entry["guard"] = scoping.guard(cwd, unit_scope, before) if unit_scope else []
-        if proc.returncode:
-            entry["status"] = "engine_error"
-            break
         if entry["guard"]:
             entry["status"] = "scope_breach"
             break
+        if timed_out:
+            if session and not timed_out_once:
+                timed_out_once, message = True, TIMEOUT_PROMPT
+                cmd = build(current, message, session)
+                continue
+            entry["status"] = "timeout"
+            break
+        if code:
+            kind = classify_failure(f"{error or ''}\n{err[-2000:]}")
+            if kind == "session" and session and entry["retries"] < a.max_retries:
+                entry["retries"] += 1
+                session, message = None, prompt + (f"\n\nAn earlier round failed:\n{last_failure}" if last_failure
+                                                   else "")
+                cmd = build(current, message)
+                continue
+            wait = backoff(entry["retries"], retry_after)
+            if kind == "transient" and entry["retries"] < a.max_retries and wait <= a.max_wait:
+                entry["retries"] += 1
+                print(f"{NAME}: {entry['error'] or 'engine failed'}; retrying in {wait}s", file=sys.stderr)
+                SLEEP(wait)
+                continue
+            if kind in ("transient", "limit") and fallbacks:
+                current = {**current, "model": fallbacks.pop(0)}
+                entry["models"].append(current["model"])
+                print(f"{NAME}: {entry['error'] or 'engine failed'}; falling back to {current['model']}", file=sys.stderr)
+                cmd = build(current, message, session)
+                continue
+            entry["status"] = "engine_error"
+            break
+        entry["attempts"] += 1
+        attempt = entry["attempts"]
         if not check:
             entry["status"] = "unchecked"
             break
@@ -574,8 +645,10 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
         if attempt == max_attempts or not session:
             entry["status"] = "check_failed"
             break
-        cmd = resume(session, fix_prompt(check, filter_check(output), attempt, max_attempts))
-    totals.update({"exit": proc.returncode, "secs": round(time.monotonic() - started, 1), "session_id": session})
+        last_failure = filter_check(output)
+        message = fix_prompt(check, last_failure, attempt, max_attempts)
+        cmd = build(current, message, session)
+    totals.update({"exit": code, "secs": round(time.monotonic() - started, 1), "session_id": session})
     entry["result"] = totals
     changed = scoping.run_changed(cwd, before)
     entry["size"] = {"handoff_chars": len(prompt), **ledger.written(cwd, changed)}
@@ -598,14 +671,17 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     else:
         print(summary(entry, patch, text, os.path.relpath(ledger.run_dir(ledger_root, rid), ledger_root),
                       full=a.full or bool(report), report_lines=60 if explore else 10))
-        if proc.returncode and proc.stderr:
-            print(proc.stderr[-2000:], file=sys.stderr)
+        if code and stderr:
+            print(stderr[-2000:], file=sys.stderr)
     print(f"{NAME}: ledger entry {rid} in {os.path.relpath(path, ledger_root)}", file=sys.stderr)
-    if proc.returncode:
-        return proc.returncode
     if entry["guard"]:
         print(f"{NAME}: changed outside the write scope: " + ", ".join(entry["guard"]), file=sys.stderr)
         return 4
+    if entry["status"] == "timeout":
+        print(f"{NAME}: the engine ran past --timeout {a.timeout}s", file=sys.stderr)
+        return 124
+    if code:
+        return code
     if entry["check_passed"] is False:
         print(f"{NAME}: the check failed ({entry['status']}): {check}", file=sys.stderr)
         return 5
@@ -691,6 +767,12 @@ def main(argv=None):
     p.add_argument("--check", metavar="CMD", help="the unit's check, offered as the run_check tool and run after")
     p.add_argument("--max-attempts", type=int, default=3, metavar="N",
                    help="with a check: rounds in the same engine session, the first run included (default 3)")
+    p.add_argument("--timeout", type=int, default=1800, metavar="SECS",
+                   help="stop an engine round after this long, resume it once to finish (default 1800; 0: none)")
+    p.add_argument("--max-retries", type=int, default=2, metavar="N",
+                   help="retries of a transient engine error (rate limit, network) before a fallback model (default 2)")
+    p.add_argument("--max-wait", type=int, default=300, metavar="SECS",
+                   help="longest wait before a retry; a longer retry-after goes to the fallback model (default 300)")
     p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
