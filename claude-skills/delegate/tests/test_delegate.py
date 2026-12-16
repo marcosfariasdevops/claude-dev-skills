@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -749,6 +750,70 @@ class UnitTest(unittest.TestCase):
         self.assertIn("fix it", last)
         self.assertIn("ended as check_failed", last)
         self.assertIn("error: still broken", last)
+
+
+class JobTest(unittest.TestCase):
+    def setUp(self):
+        self.case = ScopedRunTest("run")
+        self.case.setUp()
+        self.root = self.case.root
+
+    def submit(self, extra, steps=()):
+        os.environ["FAKE_STEPS"] = json.dumps(list(steps))
+        try:
+            code, out, _ = self.case.run_unit(["--write", "app", "--submit"] + extra, touch="app/Main.kt")
+        finally:
+            del os.environ["FAKE_STEPS"]
+        self.assertEqual(code, 0)
+        return out.split()[1]
+
+    def test_submit_returns_at_once_and_wait_prints_the_result(self):
+        job = self.submit(["--check", "true"])
+        code, out, _ = self.case.main(["--wait", job])
+        self.assertEqual(code, 0)
+        self.assertIn(f"job {job}: done, exit 0", out)
+        self.assertIn("status: passed after 1 attempt(s)", out)
+        [entry] = ledger.entries(self.root)
+        self.assertEqual(entry["job"], job)
+        import jobs
+        self.assertEqual(jobs.read(self.root, job)["entries"], [entry["id"]])
+        self.assertIn(job, self.case.main(["--jobs"])[1])
+
+    def test_failed_job_keeps_its_exit_code(self):
+        job = self.submit(["--check", "false", "--max-attempts", "1"])
+        self.assertEqual(self.case.main(["--wait", job])[0], 5)
+
+    def test_cancel_stops_the_job_and_its_engine(self):
+        job = self.submit([], steps=[["sleep", 30]])
+        import jobs
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not os.path.exists(self.case.argv_file + ".n"):
+            time.sleep(0.1)
+        code, out, _ = self.case.main(["--cancel", job])
+        self.assertIn("cancelled", out)
+        state = jobs.read(self.root, job)
+        self.assertEqual(state["status"], "cancelled")
+        self.assertFalse(jobs.alive(state["pid"]))
+        fakes = subprocess.run(["pgrep", "-f", self.case.fake], capture_output=True, text=True).stdout.split()
+        self.assertEqual(fakes, [])
+
+    def test_collect_does_not_wait_and_retry_runs_again(self):
+        job = self.submit([], steps=[["sleep", 3]])
+        code, out, _ = self.case.main(["--collect", job])
+        self.assertIn(f"job {job}: running", out)
+        self.case.main(["--wait", job])
+        code, out, _ = self.case.main(["--retry", job])
+        again = out.split()[1]
+        self.assertNotEqual(again, job)
+        self.assertEqual(self.case.main(["--wait", again])[0], 0)
+        self.assertEqual(len(ledger.entries(self.root)), 2)
+
+    def test_a_dead_job_reads_as_lost(self):
+        import jobs
+        jobs.write(self.root, "j1", job="j1", pid=2 ** 22 + 7, status="running")
+        self.assertEqual(jobs.read(self.root, "j1")["status"], "lost")
+        self.assertEqual(self.case.main(["--wait", "j1"])[0], 1)
+        self.assertEqual(self.case.main(["--collect", "nope"])[0], 2)
 
 
 class FailureTest(unittest.TestCase):

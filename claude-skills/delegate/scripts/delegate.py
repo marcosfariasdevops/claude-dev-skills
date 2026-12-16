@@ -26,6 +26,7 @@ import time
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jobs as background  # noqa: E402
 import ledger  # noqa: E402
 import scope as scoping  # noqa: E402
 
@@ -620,10 +621,24 @@ def backoff(retries, retry_after=None):
     return int(retry_after) if retry_after else BACKOFF[min(retries, len(BACKOFF) - 1)]
 
 
+ENGINE = []
+
+
+def stop_engine(signum, frame):
+    """SIGTERM to a background job: stop the engine round it runs (its own process group), then the job."""
+    for proc in ENGINE:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    sys.exit(128 + signum)
+
+
 def run_engine(cmd, cwd, timeout=None):
     """Run one engine round; past the timeout its whole process group is killed. (code, stdout, stderr, timed_out)"""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             text=True, errors="replace", start_new_session=True)
+    ENGINE[:] = [proc]
     try:
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out, err, False
@@ -780,7 +795,8 @@ def execute(a, spec, prompt, prompt_file, cwd, ledger_root, unit_scope, check, r
     entry.update({"status": None, "attempts": 0, "kind": "explore" if explore else "change",
                   "continues": getattr(a, "continue_from", None), "rounds": 0, "retries": 0,
                   "models": [spec["model"]], "plan": getattr(a, "plan_name", None),
-                  "provider": spec.get("provider"), "unit": getattr(a, "unit_id", None)})
+                  "provider": spec.get("provider"), "unit": getattr(a, "unit_id", None),
+                  "job": os.environ.get("DELEGATE_JOB")})
     before = scoping.snapshot(cwd)
     started = time.monotonic()
     totals = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None, "turns": None,
@@ -1112,6 +1128,64 @@ def run_unit(path, extra):
             os.unlink(path)
 
 
+def without(argv, flag, takes_value=False):
+    out, skip = [], False
+    for x in argv:
+        if skip:
+            skip = False
+        elif x == flag:
+            skip = takes_value
+        else:
+            out.append(x)
+    return out
+
+
+def run_as_job(a, raw, unit_id):
+    """The detached side of --submit: record the start and the end around an ordinary run."""
+    root = scoping.repo_root(os.path.abspath(a.cwd))
+    os.environ["DELEGATE_JOB"] = a.job
+    signal.signal(signal.SIGTERM, stop_engine)
+    background.write(root, a.job, status="running", pid=os.getpid())
+    code = 1
+    try:
+        code = main(without(raw, "--job", True), unit_id)
+    finally:
+        entries = [e["id"] for e in ledger.entries(root) if e.get("job") == a.job]
+        background.write(root, a.job, status="done", exit=code, finished=background.now(), entries=entries)
+    return code
+
+
+def job_command(a, raw):
+    root = scoping.repo_root(os.path.abspath(a.cwd))
+    if a.submit:
+        argv = without(raw, "--submit")
+        job = background.submit(root, os.path.abspath(__file__), argv, os.path.abspath(a.cwd),
+                                label=os.path.basename(a.unit) if a.unit else a.tier)
+        print(f"job {job} started; wait in a background shell: python3 {os.path.abspath(__file__)} "
+              f"--cwd {root} --wait {job}")
+        return 0
+    if a.retry:
+        state = background.read(root, a.retry)
+        job = background.submit(root, os.path.abspath(__file__), state["argv"], state["cwd"], label=state.get("label"))
+        print(f"job {job} started again from {a.retry}")
+        return 0
+    if a.jobs:
+        print(background.table(background.jobs(root)))
+        return 0
+    if a.cancel:
+        state = background.cancel(root, a.cancel)
+        print(f"job {a.cancel}: {state['status']}")
+        return 0
+    job = a.wait or a.collect
+    state = background.wait(root, job) if a.wait else background.read(root, job)
+    out = background.output(root, job)
+    print(f"job {job}: {state['status']}" + (f", exit {state['exit']}" if state.get("exit") is not None else ""))
+    print(out.rstrip())
+    if state["status"] == "running":
+        return 0
+    return state.get("exit") or (0 if state["status"] == "done" else 1)
+
+
 def main(argv=None, unit_id=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("tier", nargs="?", choices=TIER_NAMES)
@@ -1152,6 +1226,14 @@ def main(argv=None, unit_id=None):
     p.add_argument("--review", choices=["auto", "always", "never"], default="auto",
                    help="independent review in a fresh read-only session: auto for hard units (default), always, never")
     p.add_argument("--unit", metavar="FILE", help="run a unit contract (TOML; templates/unit.toml)")
+    p.add_argument("--submit", action="store_true",
+                   help="run in the background and print the job id at once (then --wait, --collect, --cancel)")
+    p.add_argument("--jobs", action="store_true", help="list the background jobs of this repository")
+    p.add_argument("--wait", metavar="JOB", help="block until the job ends, then print its result")
+    p.add_argument("--collect", metavar="JOB", help="print the job's result so far, without waiting")
+    p.add_argument("--cancel", metavar="JOB", help="stop the job and its engine round")
+    p.add_argument("--retry", metavar="JOB", help="submit the job's command again")
+    p.add_argument("--job", help=argparse.SUPPRESS)
     p.add_argument("--full", action="store_true", help="print the engine's whole final message, not its first lines")
     p.add_argument("--no-ledger", action="store_true", help="do not record the run in .agent-delegate/")
     p.add_argument("--no-handoff", action="store_true", help="record the run but not the handoff text")
@@ -1166,6 +1248,15 @@ def main(argv=None, unit_id=None):
     p.add_argument("--next", metavar="TIER", choices=ORDER, help="print the tier above TIER")
     a = p.parse_args(argv)
     a.unit_id = unit_id
+    raw = list(argv if argv is not None else sys.argv[1:])
+    if a.job:
+        return run_as_job(a, raw, unit_id)
+    if a.submit or a.jobs or a.wait or a.collect or a.cancel or a.retry:
+        try:
+            return job_command(a, raw)
+        except ValueError as e:
+            print(f"{NAME}: {e}", file=sys.stderr)
+            return 2
     if a.unit:
         try:
             rest = list(argv if argv is not None else sys.argv[1:])
