@@ -1,5 +1,5 @@
 description = "Rust (CXX-Qt) + QML/Kirigami KDE desktop app: a Cargo workspace with crates/core (pure Rust) and crates/app (bridges and QML)"
 # why: the toolkit frontends a repo may list in .standard.toml (frontends), each a crate crates/frontend-<name> with its own CI image
-frontends = ["kde"]
+frontends = ["kde", "gnome"]
 # why: rust-kirigami became rust (the base stage) and kirigami (the KDE stage), so a repo can install them in different stages
 retired_blocks = ["rust-kirigami"]
