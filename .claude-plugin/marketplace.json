@@ -41,6 +41,17 @@
       ]
     },
     {
+      "name": "kmp-compliance",
+      "description": "Audit Kotlin Multiplatform portability, source sets, platform contracts and target tests.",
+      "source": "./",
+      "strict": false,
+      "category": "development",
+      "license": "GPL-3.0-or-later AND CC-BY-SA-4.0",
+      "skills": [
+        "./skills/kmp-compliance"
+      ]
+    },
+    {
       "name": "flatpak-compliance",
       "description": "Flatpak and Flathub compliance: manifest, least-privilege finish-args and portals, desktop integration, Flathub submission.",
       "source": "./",
