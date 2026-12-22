@@ -5,7 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import timings  # noqa: E402
@@ -93,6 +93,68 @@ class GitHub(unittest.TestCase):
         api = FakeGitHub({i: ci_run(100) for i in range(1, 6)})
         self.assertEqual(len(timings.github_runs(api, "o/r", 2)), 2)
         self.assertEqual(sum("/jobs" in c[2] for c in api.calls), 2)
+
+
+class Period(unittest.TestCase):
+    """--since and --until, and the attempts of one run."""
+
+    def test_the_period_goes_into_the_query(self):
+        api = FakeGitHub({1: ci_run(200)})
+        captured(timings.main, ["--repo", "o/r", "--forge", "github", "--since", "2026-01-01", "--until", "2026-01-02T12:00:00Z"], api)
+        self.assertIn("&created=2026-01-01T00:00:00Z..2026-01-02T12:00:00Z", api.calls[0][2])
+
+    def test_a_period_is_read_whole_and_a_limit_still_cuts_it(self):
+        def count(*more):
+            api = FakeGitHub({i: ci_run(100) for i in range(1, 41)})
+            captured(timings.main, ["--repo", "o/r", "--forge", "github", *more], api)
+            return sum("/jobs" in c[2] for c in api.calls)
+        self.assertEqual((count(), count("--since", "2026-01-01"), count("--since", "2026-01-01", "--limit", "3")), (30, 40, 3))
+
+    def test_more_than_a_thousand_runs_go_on_from_the_oldest(self):
+        made = [{"id": i, "created_at": timings.iso(1_800_000_000 - i), "path": ".github/workflows/ci.yml"} for i in range(1500)]
+
+        def api(argv):
+            until = timings.ts(re.search(r"\.\.([^&]+)", argv[2]).group(1))
+            page = int(re.search(r"[?&]page=(\d+)", argv[2]).group(1))
+            left = [r for r in made if timings.ts(r["created_at"]) <= until]
+            return {"workflow_runs": left[(page - 1) * 100:page * 100]}
+        got = list(timings.github_listing(api, "o/r", "", 1_700_000_000, 1_800_000_000))
+        self.assertEqual([r["id"] for r in got], list(range(1500)))
+
+    def test_a_bad_time_is_refused(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            timings.main(["--since", "yesterday"])
+
+    def test_filters_apply_to_loaded_runs(self):
+        other = ({"name": "x", "path": ".github/workflows/other.yml", "conclusion": "success"}, [job("a", 0, 5)])
+        path = os.path.join(tempfile.mkdtemp(), "runs.json")
+        captured(timings.main, ["--repo", "o/r", "--forge", "github", "--save", path], FakeGitHub({1: ci_run(200), 2: other}))
+        _, out = captured(timings.main, ["--load", path, "--workflow", "other.yml"])
+        self.assertIn("== other.yml", out)
+        self.assertNotIn("== ci.yml", out)
+
+    def attempts(self, second):
+        first = [dict(job("a", 0, 60), run_attempt=1), dict(job("b", 0, 120, "failure"), run_attempt=1)]
+        fields = {"path": ".github/workflows/ci.yml", "conclusion": "success", "run_started_at": at(600)}
+        return timings.github_runs(FakeGitHub({1: (fields, first + second)}), "o/r", 5)[0]
+
+    def test_a_full_rerun_keeps_the_first_attempt_apart(self):
+        r = self.attempts([dict(job("a", 610, 670), run_attempt=2), dict(job("b", 610, 700), run_attempt=2)])
+        self.assertEqual((r["attempts"], len(r["jobs"]), len(r["earlier"])), (2, 2, 2))
+        self.assertEqual(timings.wall(r), 100)
+        s = timings.summarize([r])["ci.yml"]
+        self.assertEqual((s["runner_minutes"], s["rerun_minutes"]), (5.5, 2.5))
+
+    def test_jobs_carried_over_to_a_rerun_count_once(self):
+        r = self.attempts([dict(job("a", 0, 60), run_attempt=2), dict(job("b", 610, 700), run_attempt=2)])
+        s = timings.summarize([r])["ci.yml"]
+        self.assertEqual((s["runner_minutes"], s["rerun_minutes"]), (4.5, 1.5))
+        self.assertIsNone(timings.wall(r))
+
+    def test_a_job_that_never_got_a_runner_takes_no_time(self):
+        waiting = dict(job("late", 0, 900, "cancelled"), runner_id=None)
+        r = timings.github_runs(FakeGitHub({1: ({"path": "ci.yml", "conclusion": "cancelled"}, [waiting])}), "o/r", 5)[0]
+        self.assertEqual(timings.worked(r["jobs"][0]), 0)
 
 
 class Forgejo(unittest.TestCase):
