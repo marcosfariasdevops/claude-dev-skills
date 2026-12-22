@@ -8,7 +8,7 @@ another, and the steps that fail. --save keeps the runs as JSON and --load reads
 no API calls.
 
   python3 timings.py [--repo OWNER/NAME] [--forge github|forgejo] [--limit 30] [--since TIME] [--until TIME]
-                     [--workflow NAME]... [--branch B] [--event pull_request] [--save FILE | --load FILE]
+                     [--workflow NAME]... [--branch B] [--event pull_request] [--logs] [--save FILE | --load FILE]
 
 --since and --until (ISO 8601, UTC unless it says otherwise) take every run created in that period; --limit then only
 applies when given. A run that was run again keeps its earlier attempts apart: the tables read the last attempt.
@@ -80,6 +80,74 @@ def family(job_name):
 def api_runner(argv):
     out = subprocess.run(argv, check=True, capture_output=True, text=True).stdout
     return json.loads(out)
+
+
+def text_runner(argv):
+    """The output of a call that answers with text, such as a job's log."""
+    done = subprocess.run([*argv, "--allow-escape-sequences"], capture_output=True, text=True, errors="replace")
+    if done.returncode and "unknown flag" in done.stderr:
+        # why: an older gh prints escape sequences without being asked and does not know the flag
+        done = subprocess.run(argv, capture_output=True, text=True, errors="replace")
+    done.check_returncode()
+    return done.stdout
+
+
+ESCAPES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+STAMP = re.compile(r"^\W?\d{4}-\d\d-\d\dT[\d:.]+Z ")
+CACHE_HIT = re.compile(r"^(Cache restored from key: |Restored .* from cache key)")
+CACHE_MISS = re.compile(r"^(?:Cache not found for (?:input )?keys?: ([^,\s]*)|.* cache not found[. ])")
+HASH = re.compile(r"[0-9a-f]{12,}")
+# why: in this order, since a compile error also ends the test or analysis task that needed the code
+FAILURE_KINDS = [(kind, re.compile(pattern)) for kind, pattern in (
+    ("compile", r"^e: file://|^> Task \S*:compile\w* FAILED|^error(\[E\d+\]|: could not compile)|error TS\d+: |COMPILATION ERROR"
+                r"|\.(java|c|cc|cpp|cxx|h|hpp|m|swift):\d+:(\d+:)? (fatal )?error: "),
+    ("static analysis", r"^> Task \S*:\w*(?i:detekt|lint|spotless|checkstyle)\w* FAILED|clippy::|(?i:lint found \d+ error)"
+                        r"|^✖ \d+ problems|^Found \d+ errors?( |\.|$)|^would reformat "),
+    ("test", r"There were failing tests|^test result: FAILED|^=+ .*\d+ failed|^FAILED \((failures|errors)=|^\s*--- FAIL: "
+             r"|^> Task \S*:\w*[tT]est\w* FAILED|^Tests:? .*\d+ failed|\d+ tests failed out of"),
+    ("machine or network", r"No space left on device|lost communication with the server|Could not resolve host|Connection (reset|timed out)"
+                           r"|OutOfMemoryError|exceeded the maximum execution time"),
+)]
+
+
+def log_lines(log):
+    for line in log.splitlines():
+        line = STAMP.sub("", line)
+        # why: the runner prints a step's script in this colour before it runs it, and a script can name any message
+        if not line.startswith("\x1b[36;1m"):
+            yield ESCAPES.sub("", line)
+
+
+def cache_use(log):
+    """How many caches the job found and missed, and the missed keys without their hashes; a restore from a fallback key
+    counts as found."""
+    lines = list(log_lines(log))
+    missed = [m for m in (CACHE_MISS.search(x) for x in lines) if m]
+    return {"hit": sum(bool(CACHE_HIT.search(x)) for x in lines), "miss": len(missed),
+            "missed": [HASH.sub("*", m.group(1) or "?") for m in missed]}
+
+
+def failure_kind(log):
+    lines = list(log_lines(log))
+    return next((kind for kind, pattern in FAILURE_KINDS if any(pattern.search(x) for x in lines)), "other")
+
+
+def read_logs(text, repo, runs):
+    """Adds what only the logs say to every job that ran: `cache`, and `kind` when it failed. One call per job; the number
+    of logs that could not be read (they expire) comes back."""
+    jobs = [j for r in runs for j in every_job(r) if worked(j) and j.get("id")]
+
+    def read(j):
+        try:
+            log = text(["gh", "api", f"repos/{repo}/actions/jobs/{j['id']}/logs"])
+        except subprocess.CalledProcessError:
+            return 1
+        j["cache"] = cache_use(log)
+        if j["conclusion"] == "failure":
+            j["kind"] = failure_kind(log)
+        return 0
+    with ThreadPoolExecutor(PARALLEL_CALLS) as pool:
+        return sum(pool.map(read, jobs))
 
 
 def parse_remote(url):
@@ -391,6 +459,44 @@ def waste(runs):
     }
 
 
+def log_findings(runs):
+    """What --logs added, as data: cache misses per job against its time, and failures by kind."""
+    keys = defaultdict(lambda: defaultdict(int))
+    caches, kinds = defaultdict(lambda: ([], [])), defaultdict(lambda: {"count": 0, "minutes": 0, "jobs": defaultdict(int)})
+    for j in (j for r in runs for j in every_job(r)):
+        use = j.get("cache")
+        if use and use["hit"] + use["miss"] and j["conclusion"] == "success":
+            caches[j["name"]][bool(use["miss"])].append(worked(j))
+            for name in use["missed"]:
+                keys[j["name"]][name] += 1
+        if j.get("kind"):
+            k = kinds[j["kind"]]
+            k["count"] += 1
+            k["minutes"] += worked(j) / 60
+            k["jobs"][j["name"]] += 1
+    return {
+        "caches": sorted(({"job": n, "n": len(found) + len(missed), "missed": len(missed), "with_miss": pct(missed, .5), "keys": dict(keys[n]),
+                           "all_found": pct(found, .5) if found else None} for n, (found, missed) in caches.items() if missed),
+                         key=lambda x: -x["missed"]),
+        "kinds": sorted(({"kind": k, **v, "jobs": dict(v["jobs"])} for k, v in kinds.items()), key=lambda x: -x["minutes"]),
+    }
+
+
+def report_logs(s, out=None):
+    w = (out or sys.stdout).write
+    if s["caches"]:
+        w("cache misses (jobs that passed; the median time with a miss against with every cache found):\n")
+        for c in s["caches"]:
+            missed = ", ".join(f"{k} {n}x" for k, n in sorted(c["keys"].items(), key=lambda kv: -kv[1])[:4])
+            w(f"  {c['job']}: {c['missed']} of {c['n']} missed one, {fmt(c['with_miss'])} against {fmt(c['all_found'])} ({missed})\n")
+    if s["kinds"]:
+        w("failures by kind (a compile or static analysis error in a long job is one a shorter job could have found first; other: no\n"
+          "message known here, such as a job that only reports that another failed):\n")
+        for k in s["kinds"]:
+            jobs = ", ".join(f"{n} {c}x" for n, c in sorted(k["jobs"].items(), key=lambda kv: -kv[1]))
+            w(f"  {k['kind']}: {k['count']}x, {k['minutes']:.0f} min: {jobs}\n")
+
+
 def report_waste(s, out=None):
     w = (out or sys.stdout).write
 
@@ -448,7 +554,7 @@ def report(summary, out=None):
         w("\n")
 
 
-def main(argv=None, api=api_runner):
+def main(argv=None, api=api_runner, text=text_runner):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--repo")
     p.add_argument("--forge", choices=["github", "forgejo"])
@@ -458,9 +564,12 @@ def main(argv=None, api=api_runner):
     p.add_argument("--workflow", action="append", help="may be given more than once")
     p.add_argument("--branch")
     p.add_argument("--event")
+    p.add_argument("--logs", action="store_true", help="read each job's log for cache misses and kinds of failure: one call per job (GitHub)")
     p.add_argument("--save")
     p.add_argument("--load")
     a = p.parse_args(argv)
+    if a.logs and a.load:
+        p.error("--logs reads from the forge: give it with --save, and --load has its findings")
     if a.load:
         with open(a.load, encoding="utf-8") as f:
             runs = [r for r in json.load(f) if wanted(r, a.workflow, a.branch, a.event, a.since, a.until)][:a.limit]
@@ -472,6 +581,12 @@ def main(argv=None, api=api_runner):
         fetch = github_runs if forge == "github" else forgejo_runs
         limit = a.limit if a.limit or a.since or a.until else DEFAULT_LIMIT
         runs = fetch(api, repo, limit, a.workflow, a.branch, a.event, a.since, a.until)
+        if a.logs and forge != "github":
+            p.error("--logs needs GitHub")
+        if a.logs:
+            unread = read_logs(text, repo, runs)
+            if unread:
+                print(f"{unread} logs could not be read (expired, or no access)", file=sys.stderr)
         if a.save:
             with open(a.save, "w", encoding="utf-8") as f:
                 json.dump(runs, f)
@@ -480,6 +595,7 @@ def main(argv=None, api=api_runner):
         return 1
     report(summarize(runs))
     report_waste(waste(runs))
+    report_logs(log_findings(runs))
     return 0
 
 

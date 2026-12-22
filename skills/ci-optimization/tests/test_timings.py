@@ -2,6 +2,7 @@ import io
 import re
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -243,6 +244,45 @@ class Waste(unittest.TestCase):
         timings.report_waste(timings.waste([build(1, 0), build(2, 2000, "cancelled")]), out)
         self.assertIn("== waste: 2 builds, 20 runner minutes", out.getvalue())
         self.assertIn("same tree again: 10 min", out.getvalue())
+
+
+STAMP = "2026-01-01T00:00:00.0000000Z "
+
+
+def log(*lines):
+    return "".join(STAMP + x + "\n" for x in lines)
+
+
+class Logs(unittest.TestCase):
+    def test_cache_use(self):
+        text = log("Cache hit for: k-1", "Cache restored from key: k-1", "Cache not found for input keys: b-0123456789abcdef, b-",
+                   "Cache restored successfully")
+        self.assertEqual(timings.cache_use(text), {"hit": 1, "miss": 1, "missed": ["b-*"]})
+
+    def test_failure_kinds(self):
+        for kind, line in (("compile", "e: file:///w/A.kt:1:2 Unresolved reference 'x'."), ("compile", "error[E0308]: mismatched types"),
+                           ("static analysis", "> Task :core:detektMainJvm FAILED"), ("test", "> Task :core:jvmTest FAILED"),
+                           ("test", "FAILED (failures=1)"), ("machine or network", "write: No space left on device"), ("other", "nope")):
+            self.assertEqual(timings.failure_kind(log(line)), kind, line)
+
+    def test_a_compile_error_wins_and_colours_do_not_hide_it(self):
+        self.assertEqual(timings.failure_kind(log("There were failing tests", "\x1b[31merror[E0308]\x1b[0m: mismatched")), "compile")
+
+    def test_the_script_the_runner_prints_is_not_a_finding(self):
+        self.assertEqual(timings.failure_kind(log("\x1b[36;1mFAILED (failures=1)\x1b[0m")), "other")
+
+    def test_findings_reach_the_report_and_a_missing_log_is_named(self):
+        def text(argv):
+            if argv[2].endswith("/3/logs"):
+                raise subprocess.CalledProcessError(1, argv)
+            return log("Cache not found for input keys: a") if argv[2].endswith("/1/logs") else log("Cache restored from key: a", "FAILED (errors=1)")
+        jobs = [dict(job("t", 0, 300), id=1), dict(job("t2", 0, 60, "failure"), id=2), dict(job("t3", 0, 60), id=3)]
+        api = FakeGitHub({1: ({"path": "ci.yml", "conclusion": "failure"}, jobs)})
+        with redirect_stderr(io.StringIO()) as err:
+            _, out = captured(timings.main, ["--repo", "o/r", "--forge", "github", "--logs"], api, text)
+        self.assertIn("t: 1 of 1 missed one, 5m00s against - (a 1x)", out)
+        self.assertIn("test: 1x, 1 min: t2 1x", out)
+        self.assertIn("1 logs could not be read", err.getvalue())
 
 
 class Main(unittest.TestCase):
