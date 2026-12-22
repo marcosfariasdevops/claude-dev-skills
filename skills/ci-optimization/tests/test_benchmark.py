@@ -142,6 +142,20 @@ class Run(Case):
         with self.assertRaises(SystemExit):
             self.rerun(FakeForge([600], conclusions=[(1, "failure")]))
 
+    def test_the_rate_limit_stops_it_and_the_same_command_goes_on(self):
+        forge = FakeForge([600, 500])
+        answer, forge.api = forge.api, None
+
+        def limited(argv):
+            if "/attempts/2" in argv[2]:
+                raise timings.RateLimited("used up")
+            return answer(argv)
+        forge.api = limited
+        self.assertEqual(self.rerun(forge, "--times", "1")[0], 75)
+        forge.api = answer
+        self.assertEqual(self.rerun(forge, "--times", "1")[0], 0)
+        self.assertEqual(forge.done, 2)
+
     def test_a_refusal_of_the_forge_is_shown(self):
         forge = FakeForge([600])
 

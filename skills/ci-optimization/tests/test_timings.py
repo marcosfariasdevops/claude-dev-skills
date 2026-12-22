@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -157,6 +158,76 @@ class Period(unittest.TestCase):
         r = timings.github_runs(FakeGitHub({1: ({"path": "ci.yml", "conclusion": "cancelled"}, [waiting])}), "o/r", 5)[0]
         self.assertEqual(timings.worked(r["jobs"][0]), 0)
         self.assertEqual(timings.waste([r])["unserved"], {"jobs": 1, "minutes": 15})
+
+
+class RateLimit(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "runs.json")
+
+    def fetch(self, api, *more, text=None):
+        with redirect_stderr(io.StringIO()) as err:
+            code, _ = captured(timings.main, ["--repo", "o/r", "--forge", "github", "--save", self.path, *more], api, text)
+        return code, err.getvalue()
+
+    def saved(self):
+        with open(self.path, encoding="utf-8") as f:
+            return sorted(r["id"] for r in json.load(f))
+
+    def limited(self, api, allowed):
+        """api until it has given the jobs of `allowed` runs, then the rate limit."""
+        def call(argv):
+            if "/jobs" in argv[2] and sum("/jobs" in c[2] for c in api.calls) >= allowed:
+                raise timings.RateLimited("the API rate limit is used up; it resets at 2026-01-01T01:00:00Z, in 9 min")
+            return api(argv)
+        return call
+
+    def test_it_stops_keeps_what_it_has_and_goes_on_from_there(self):
+        runs = {i: ci_run(100) for i in range(1, 21)}
+        with unittest.mock.patch.object(timings, "PARALLEL_CALLS", 1):
+            code, err = self.fetch(self.limited(FakeGitHub(runs), 5))
+        self.assertEqual((code, len(self.saved())), (75, 5))
+        self.assertIn("resets at 2026-01-01T01:00:00Z", err)
+        self.assertIn(f"kept 5 runs in {self.path}", err)
+        api = FakeGitHub(runs)
+        self.assertEqual(self.fetch(api)[0], 0)
+        self.assertEqual((sum("/jobs" in c[2] for c in api.calls), len(self.saved())), (15, 20))
+
+    def test_a_run_with_a_newer_attempt_is_read_again(self):
+        self.fetch(FakeGitHub({1: ci_run(100)}))
+        fields, jobs = ci_run(100)
+        api = FakeGitHub({1: ({**fields, "run_attempt": 2}, jobs)})
+        self.fetch(api)
+        self.assertEqual(sum("/jobs" in c[2] for c in api.calls), 1)
+
+    def test_logs_read_before_the_limit_are_kept(self):
+        calls = []
+
+        def text(argv):
+            calls.append(argv[2])
+            if len(calls) == 2:
+                raise timings.RateLimited("used up")
+            return log("Cache restored from key: a")
+        api = FakeGitHub({1: ({"path": "ci.yml", "conclusion": "success"}, [dict(job("a", 0, 60), id=1), dict(job("b", 0, 60), id=2)])})
+        with unittest.mock.patch.object(timings, "PARALLEL_CALLS", 1):
+            self.assertEqual(self.fetch(api, "--logs", text=text)[0], 75)
+        self.assertEqual(self.fetch(api, "--logs", text=text)[0], 0)
+        self.assertEqual([c.split("/")[-2] for c in calls], ["1", "2", "2"])
+
+    def test_the_answer_of_the_forge_is_recognised_and_other_errors_are_not(self):
+        def answer(argv, **_):
+            if argv[-1] == "rate_limit":
+                return subprocess.CompletedProcess(argv, 0, '{"resources": {"core": {"reset": 1800000000}}}', "")
+            return subprocess.CompletedProcess(argv, 1, "", said)
+        with unittest.mock.patch.object(timings.subprocess, "run", answer):
+            said = "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
+            with self.assertRaisesRegex(timings.RateLimited, "resets at 2027-01-15T08:00:00Z"):
+                timings.api_runner(["gh", "api", "x"])
+            said = "gh: You have exceeded a secondary rate limit (HTTP 403)"
+            with self.assertRaisesRegex(timings.RateLimited, "secondary"):
+                timings.text_runner(["gh", "api", "x"])
+            said = "gh: Not Found (HTTP 404)"
+            with self.assertRaises(subprocess.CalledProcessError):
+                timings.api_runner(["gh", "api", "x"])
 
 
 class Forgejo(unittest.TestCase):

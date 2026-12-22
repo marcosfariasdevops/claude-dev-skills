@@ -24,7 +24,7 @@ import time
 
 import timings
 
-POLL = 30
+POLL = 60
 NO_WORK = 0.1
 SKIPPED_STEPS = 0.5
 STEP_FLOOR = 30
@@ -125,7 +125,7 @@ class Forge:
             if not busy:
                 return
             print(f"waiting: {timings.workflow_name(busy[0])} (run {busy[0]['id']}) needs the runners", flush=True)
-            self.sleep(POLL * 2)
+            self.sleep(POLL)
 
     def wait_for(self, run_id, number):
         while True:
@@ -300,16 +300,16 @@ def main(argv=None, api=timings.api_runner, text=timings.text_runner, sleep=time
         return show(load(a.file))
     if a.cmd == "compare":
         return cmd_compare(a)
-    if a.cmd == "caches":
-        repo = load(a.file)["repo"]
-        return cmd_caches(a, Forge(repo, api, text, sleep), repo)
-    repo = a.repo
+    repo = load(a.file)["repo"] if a.cmd == "caches" else a.repo
     if not repo:
         repo, forge = timings.remote_repo()
         if forge != "github":
             p.error("reruns need GitHub")
     try:
-        return cmd_run(a, Forge(repo, api, text, sleep), repo)
+        return (cmd_caches if a.cmd == "caches" else cmd_run)(a, Forge(repo, api, text, sleep), repo)
+    except timings.RateLimited as e:
+        print(f"stopped: {e}; the same command goes on from here", file=sys.stderr)
+        return timings.RATE_LIMITED
     except subprocess.CalledProcessError as e:
         # why: gh says here that a run is too old to run again, or that the token may not
         print((e.stderr or str(e)).strip(), file=sys.stderr)

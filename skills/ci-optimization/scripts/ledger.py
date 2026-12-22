@@ -503,7 +503,15 @@ def main(argv=None, api=timings.api_runner):
     if a.cmd == "record" and a.step and not a.job:
         p.error("--step needs --job")
     handler = {"record": cmd_record, "link": cmd_link, "verify": cmd_verify, "note": cmd_note, "retract": cmd_retract, "list": cmd_list, "stats": cmd_stats, "import": cmd_import}
-    return handler[a.cmd](a, api, load())
+    entries = load()
+    try:
+        return handler[a.cmd](a, api, entries)
+    except timings.RateLimited as e:
+        if a.cmd == "verify":
+            # why: the verdicts given before the limit stand
+            save(entries)
+        print(f"stopped: {e}", file=sys.stderr)
+        return timings.RATE_LIMITED
 
 
 if __name__ == "__main__":

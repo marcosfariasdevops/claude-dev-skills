@@ -127,6 +127,19 @@ class LedgerTest(LedgerCase):
         self.assertIn("not landed yet", out)
         self.assertEqual(ledger.load()[0]["status"], "pending")
 
+    def test_the_rate_limit_keeps_the_verdicts_given_before_it(self):
+        self.record(self.before())
+        self.record(self.before())
+        answers = [{"mergedAt": "2027-01-15T08:00:00Z"}]
+
+        def api(argv):
+            if not answers:
+                raise ledger.timings.RateLimited("used up")
+            return answers.pop()
+        with redirect_stderr(io.StringIO()):
+            code, _ = self.main("verify", "--repo", "o/r", "--forge", "github", "--load", self.runs_file(self.after(30)), api=api)
+        self.assertEqual((code, [e["status"] for e in ledger.load()]), (75, ["confirmed", "pending"]))
+
     def test_a_removed_step_is_judged_by_its_job(self):
         self.record(self.before())
         self.verify(self.after(0, with_tools=False))

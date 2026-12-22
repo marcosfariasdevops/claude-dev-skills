@@ -54,6 +54,8 @@ A ledger kept outside the repository by an older version of this skill moves ove
    python3 scripts/timings.py --load <scratchpad>/runs.json --workflow ci.yml   # later looks, no API calls
    ```
 
+   `--save` into a file that is there reads only the new runs. When the API's rate limit is used up, the script keeps what it has read, says when the limit resets and exits with 75: run the same command after that. Everyone who uses the same account shares that limit, so save once and look with `--load`.
+
    The repository and the forge come from `origin` (`--repo OWNER/NAME --forge github|forgejo` to override). GitHub gives jobs and steps; Forgejo's API gives jobs only. Per workflow it prints: runs by conclusion; wall time median and p90 (cancelled runs left out); the **critical chain** of the median run (inferred from timestamps: the job that ended last, back through the job that ended last before it started); every job's median, p90, max and total; the slowest steps by total time; `outlier` steps (max ≥ 3× median and ≥ 60 s); `matrix skew` (the same step ≥ 3× slower in one matrix variant); `failing` steps. Measure the workflows that gate merges and the release workflow apart: pass `--event pull_request` for the first.
 
    The `waste` section at the end says where the runner minutes went; measure a whole period for it (a day, a week, a work session). It prints:

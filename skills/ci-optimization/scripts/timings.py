@@ -11,15 +11,19 @@ no API calls.
                      [--workflow NAME]... [--branch B] [--event pull_request] [--logs] [--save FILE | --load FILE]
 
 --since and --until (ISO 8601, UTC unless it says otherwise) take every run created in that period; --limit then only
-applies when given. A run that was run again keeps its earlier attempts apart: the tables read the last attempt.
+applies when given. A --save file that is already there is read first, so only new runs cost calls; when the API's rate
+limit is used up, the runs read so far are kept and the script says when it resets. A run that was run again keeps its earlier attempts apart: the tables read the last attempt.
 """
 
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -32,6 +36,8 @@ TOP_STEPS = 12
 TOP_ROWS = 10
 DEFAULT_LIMIT = 30
 PARALLEL_CALLS = 8
+# why: the exit code for "try again later" (EX_TEMPFAIL)
+RATE_LIMITED = 75
 
 
 def ts(value):
@@ -77,9 +83,50 @@ def family(job_name):
     return re.sub(r"\s*\(.*\)\s*$", "", job_name)
 
 
+class RateLimited(Exception):
+    """The forge answers no more calls for now; the message says until when."""
+
+
+def check(done):
+    """Raises for a failed call: RateLimited when the forge refused it for the number of calls."""
+    if not done.returncode:
+        return
+    if not re.search(r"rate limit|HTTP 429", done.stderr or "", re.I):
+        done.check_returncode()
+    if "secondary" in done.stderr.lower():
+        raise RateLimited("the forge refuses calls that come too fast (secondary rate limit); wait a few minutes")
+    until = "its reset time is not known"
+    # why: this call answers when the limit is used up, and does not count toward it
+    asked = subprocess.run(["gh", "api", "rate_limit"], capture_output=True, text=True) if done.args[0] == "gh" else None
+    if asked and not asked.returncode:
+        reset = json.loads(asked.stdout)["resources"]["core"]["reset"]
+        until = f"it resets at {iso(reset)}, in {max(0, math.ceil((reset - time.time()) / 60))} min"
+    raise RateLimited(f"the API rate limit is used up; {until}")
+
+
 def api_runner(argv):
-    out = subprocess.run(argv, check=True, capture_output=True, text=True).stdout
-    return json.loads(out)
+    done = subprocess.run(argv, capture_output=True, text=True)
+    check(done)
+    return json.loads(done.stdout)
+
+
+def side_by_side(work, items):
+    """work(item) for each item, a few at a time. Once the rate limit answers, no further call is made."""
+    refused = []
+
+    def one(item):
+        if refused:
+            return None
+        try:
+            return work(item)
+        except RateLimited as e:
+            refused.append(e)
+            return None
+    with ThreadPoolExecutor(PARALLEL_CALLS) as pool:
+        out = list(pool.map(one, items))
+    if refused:
+        raise refused[0]
+    return out
 
 
 def text_runner(argv):
@@ -88,7 +135,7 @@ def text_runner(argv):
     if done.returncode and "unknown flag" in done.stderr:
         # why: an older gh prints escape sequences without being asked and does not know the flag
         done = subprocess.run(argv, capture_output=True, text=True, errors="replace")
-    done.check_returncode()
+    check(done)
     return done.stdout
 
 
@@ -134,8 +181,8 @@ def failure_kind(log):
 
 def read_logs(text, repo, runs):
     """Adds what only the logs say to every job that ran: `cache`, and `kind` when it failed. One call per job; the number
-    of logs that could not be read (they expire) comes back."""
-    jobs = [j for r in runs for j in every_job(r) if worked(j) and j.get("id")]
+    of logs that could not be read (they expire) comes back. A job whose log was read before is left alone."""
+    jobs = [j for r in runs for j in every_job(r) if worked(j) and j.get("id") and "cache" not in j]
 
     def read(j):
         try:
@@ -146,8 +193,7 @@ def read_logs(text, repo, runs):
         if j["conclusion"] == "failure":
             j["kind"] = failure_kind(log)
         return 0
-    with ThreadPoolExecutor(PARALLEL_CALLS) as pool:
-        return sum(pool.map(read, jobs))
+    return sum(side_by_side(read, jobs))
 
 
 def parse_remote(url):
@@ -257,7 +303,9 @@ def normal_run(r, jobs):
             "attempts": last, "partial": partial, "jobs": latest, "earlier": earlier}
 
 
-def github_runs(api, repo, limit, workflow=None, branch=None, event=None, since=None, until=None):
+def github_runs(api, repo, limit, workflow=None, branch=None, event=None, since=None, until=None, held=None):
+    """held maps run ids to runs read before: one with no newer attempt is not read again, and each run read is added."""
+    held = {} if held is None else held
     query = "".join(f"&{k}={v}" for k, v in (("branch", branch), ("event", event)) if v)
     chosen = []
     for r in github_listing(api, repo, query, since, until):
@@ -265,9 +313,12 @@ def github_runs(api, repo, limit, workflow=None, branch=None, event=None, since=
             break
         if wanted({"workflow": workflow_name(r), "title": r.get("name")}, workflow):
             chosen.append(r)
-    with ThreadPoolExecutor(PARALLEL_CALLS) as pool:
-        jobs = list(pool.map(lambda r: github_jobs(api, f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all"), chosen))
-    return [normal_run(r, j) for r, j in zip(chosen, jobs)]
+
+    def read(r):
+        if held.get(r["id"], {}).get("attempts") != (r.get("run_attempt") or 1):
+            held[r["id"]] = normal_run(r, github_jobs(api, f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all"))
+        return held[r["id"]]
+    return side_by_side(read, chosen)
 
 
 FORGEJO_DONE = {"success", "failure", "cancelled", "skipped"}
@@ -554,6 +605,18 @@ def report(summary, out=None):
         w("\n")
 
 
+def keep(held, path):
+    """Saves the runs read before the rate limit answered, and says how to go on."""
+    if not held:
+        return
+    if not path:
+        handle, path = tempfile.mkstemp(prefix="ci-runs-", suffix=".json")
+        os.close(handle)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(list(held.values()), f)
+    print(f"kept {len(held)} runs in {path}: the same command with --save {path} reads only the rest", file=sys.stderr)
+
+
 def main(argv=None, api=api_runner, text=text_runner):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--repo")
@@ -578,15 +641,23 @@ def main(argv=None, api=api_runner, text=text_runner):
         if not repo or not forge:
             found, guess = remote_repo()
             repo, forge = repo or found, forge or guess
-        fetch = github_runs if forge == "github" else forgejo_runs
-        limit = a.limit if a.limit or a.since or a.until else DEFAULT_LIMIT
-        runs = fetch(api, repo, limit, a.workflow, a.branch, a.event, a.since, a.until)
         if a.logs and forge != "github":
             p.error("--logs needs GitHub")
-        if a.logs:
-            unread = read_logs(text, repo, runs)
-            if unread:
-                print(f"{unread} logs could not be read (expired, or no access)", file=sys.stderr)
+        held = {}
+        if forge == "github" and a.save and os.path.exists(a.save) and os.path.getsize(a.save):
+            with open(a.save, encoding="utf-8") as f:
+                held = {r["id"]: r for r in json.load(f)}
+        limit = a.limit if a.limit or a.since or a.until else DEFAULT_LIMIT
+        filters = (a.workflow, a.branch, a.event, a.since, a.until)
+        try:
+            runs = github_runs(api, repo, limit, *filters, held) if forge == "github" else forgejo_runs(api, repo, limit, *filters)
+            unread = read_logs(text, repo, runs) if a.logs else 0
+        except RateLimited as e:
+            print(f"stopped: {e}", file=sys.stderr)
+            keep(held, a.save)
+            return RATE_LIMITED
+        if unread:
+            print(f"{unread} logs could not be read (expired, or no access)", file=sys.stderr)
         if a.save:
             with open(a.save, "w", encoding="utf-8") as f:
                 json.dump(runs, f)
