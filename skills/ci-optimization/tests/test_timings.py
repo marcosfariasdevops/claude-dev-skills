@@ -155,6 +155,7 @@ class Period(unittest.TestCase):
         waiting = dict(job("late", 0, 900, "cancelled"), runner_id=None)
         r = timings.github_runs(FakeGitHub({1: ({"path": "ci.yml", "conclusion": "cancelled"}, [waiting])}), "o/r", 5)[0]
         self.assertEqual(timings.worked(r["jobs"][0]), 0)
+        self.assertEqual(timings.waste([r])["unserved"], {"jobs": 1, "minutes": 15})
 
 
 class Forgejo(unittest.TestCase):
@@ -203,6 +204,45 @@ class Summary(unittest.TestCase):
     def test_failing_steps_are_counted(self):
         s = timings.summarize(self.runs([ci_run(200, conclusion="failure", failing_step="failure"), ci_run(200)]))["ci.yml"]
         self.assertEqual(s["failing"], [{"job": "kde", "step": "test", "count": 1}])
+
+
+def build(rid, start, conclusion="success", tree="t1", names=("test",), branch="x", workflow="ci.yml", seconds=600, passed="success"):
+    steps = [{"name": "run it", "started": start, "completed": start + seconds, "conclusion": passed}]
+    return {"id": rid, "workflow": workflow, "event": "push", "branch": branch, "conclusion": conclusion, "tree": tree, "created": start,
+            "jobs": [{"name": n, "attempt": 1, "created": start - 30, "started": start, "completed": start + seconds, "conclusion": passed,
+                      "runner": "linux", "steps": steps} for n in names]}
+
+
+class Waste(unittest.TestCase):
+    def test_minutes_by_result_workflow_and_branch(self):
+        w = timings.waste([build(1, 0, tree="a"), build(2, 0, "cancelled", "b", branch="y"), build(3, 0, "failure", "c", workflow="d.yml")])
+        self.assertEqual((w["builds"], w["minutes"]), (3, 30))
+        self.assertEqual(w["results"]["cancelled"], {"builds": 1, "minutes": 10})
+        self.assertEqual([k for k, _ in w["workflows"]], ["ci.yml", "d.yml"])
+        self.assertEqual(sorted(k for k, _ in w["branches"]), ["x", "y"])
+
+    def test_the_same_tree_again_counts_only_jobs_that_had_passed(self):
+        called = build(3, 4000, names=("gate / test", "publish"), workflow="release.yml")
+        w = timings.waste([build(2, 2000), build(1, 0), called, build(4, 0, tree="other")])["repeated"]
+        self.assertEqual([(x["tree"], x["minutes"], x["builds"]) for x in w], [("t1", 20, 3)])
+        self.assertEqual([a["workflow"] for a in w[0]["again"]], ["ci.yml", "release.yml"])
+
+    def test_a_tree_run_again_after_a_failure_is_no_repeat(self):
+        self.assertEqual(timings.waste([build(1, 0, "failure", passed="failure"), build(2, 2000)])["repeated"], [])
+
+    def test_the_wait_for_a_runner(self):
+        self.assertEqual(timings.waste([build(1, 100)])["queue"], [{"runner": "linux", "n": 1, "median": 30, "p90": 30}])
+
+    def test_reruns_are_counted_apart(self):
+        r = build(1, 2000)
+        r["jobs"][0]["attempt"], r["attempts"], r["earlier"] = 2, 2, build(1, 0)["jobs"]
+        self.assertEqual(timings.waste([r])["reruns"], {"builds": 1, "minutes": 10})
+
+    def test_the_report_has_the_section(self):
+        out = io.StringIO()
+        timings.report_waste(timings.waste([build(1, 0), build(2, 2000, "cancelled")]), out)
+        self.assertIn("== waste: 2 builds, 20 runner minutes", out.getvalue())
+        self.assertIn("same tree again: 10 min", out.getvalue())
 
 
 class Main(unittest.TestCase):

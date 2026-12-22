@@ -29,6 +29,7 @@ LINK_SLACK = 10
 OUTLIER_FACTOR = 3
 OUTLIER_FLOOR = 60
 TOP_STEPS = 12
+TOP_ROWS = 10
 DEFAULT_LIMIT = 30
 PARALLEL_CALLS = 8
 
@@ -153,7 +154,8 @@ def normal_job(j):
               "conclusion": s.get("conclusion")} for s in j.get("steps") or []]
     # why: a job cancelled before it got a runner still carries start and end times
     ran = bool(steps) or bool(j.get("runner_id", True))
-    return {"id": j.get("id"), "name": j["name"], "attempt": j.get("run_attempt") or 1, "created": ts(j.get("created_at")),
+    unserved = None if ran or j.get("conclusion") == "skipped" else span(ts(j.get("started_at")), ts(j.get("completed_at")))
+    return {"id": j.get("id"), "unserved": unserved, "name": j["name"], "attempt": j.get("run_attempt") or 1, "created": ts(j.get("created_at")),
             "started": ts(j.get("started_at")) if ran else None, "completed": ts(j.get("completed_at")) if ran else None,
             "conclusion": j.get("conclusion"), "runner": "+".join(j.get("labels") or []), "steps": steps}
 
@@ -178,7 +180,7 @@ def normal_run(r, jobs):
             j["attempt"], partial = ran_before[key(j)], True
     earlier, seen = [], {key(j) for j in latest}
     for j in before:
-        if j["started"] is not None and key(j) not in seen:
+        if j["unserved"] or j["started"] is not None and key(j) not in seen:
             seen.add(key(j))
             earlier.append(j)
     return {"id": r["id"], "workflow": workflow_name(r), "title": r.get("name"), "event": r.get("event"),
@@ -327,6 +329,98 @@ def summarize(runs):
     return result
 
 
+def job_key(run, j):
+    """What makes two jobs the same work on one tree: the name (a called workflow's job is 'caller / name') and the steps."""
+    steps = tuple(s["name"] for s in j["steps"] if not s["name"].startswith("Post "))
+    return (j["name"].rsplit(" / ", 1)[-1], steps) if steps else (run["workflow"], j["name"])
+
+
+def repeated_work(runs):
+    """Per tree, the jobs that ran although the same job had already passed on that tree."""
+    by_tree = defaultdict(list)
+    for r in runs:
+        tree = r.get("tree") or r.get("sha")
+        if tree:
+            by_tree[tree].append(r)
+    out = []
+    for tree, rs in by_tree.items():
+        passed, seconds, again = {}, 0, defaultdict(int)
+        for r, j in sorted(((r, j) for r in rs for j in every_job(r) if worked(j)), key=lambda rj: rj[1]["started"]):
+            k = job_key(r, j)
+            if k in passed and passed[k] <= j["started"]:
+                seconds += worked(j)
+                again[(r["workflow"], r.get("event"), r.get("branch"))] += 1
+            elif j["conclusion"] == "success":
+                passed.setdefault(k, j["completed"])
+        if seconds:
+            out.append({"tree": tree, "minutes": seconds / 60, "builds": len(rs),
+                        "again": [{"workflow": w, "event": e, "branch": b, "jobs": n} for (w, e, b), n in again.items()]})
+    return sorted(out, key=lambda x: -x["minutes"])
+
+
+def waste(runs):
+    """Where the runner minutes of the runs went, as data: by result, reruns, work done twice, waiting for a runner."""
+    def tally():
+        return defaultdict(lambda: {"builds": 0, "minutes": 0})
+    results, workflows, branches = tally(), defaultdict(tally), defaultdict(tally)
+    queue, reruns = defaultdict(list), {"builds": 0, "minutes": 0}
+    for r in runs:
+        minutes = sum(worked(j) for j in every_job(r)) / 60
+        for t in (results, workflows[r["workflow"]], branches[r.get("branch") or "-"]):
+            t[r["conclusion"] or "unknown"]["builds"] += 1
+            t[r["conclusion"] or "unknown"]["minutes"] += minutes
+        if r.get("attempts", 1) > 1:
+            reruns["builds"] += 1
+            reruns["minutes"] += sum(worked(j) for j in every_job(r) if j.get("attempt", 1) > 1) / 60
+        for j in every_job(r):
+            waited = span(j.get("created"), j["started"])
+            if waited is not None and j["conclusion"] != "skipped":
+                queue[j.get("runner") or "-"].append(waited)
+
+    def lost(t):
+        return sum(v["minutes"] for k, v in t.items() if k != "success")
+    unserved = [j["unserved"] for r in runs for j in every_job(r) if j.get("unserved")]
+    return {
+        "unserved": {"jobs": len(unserved), "minutes": sum(unserved) / 60},
+        "builds": len(runs), "minutes": sum(v["minutes"] for v in results.values()), "results": dict(results), "reruns": reruns,
+        "workflows": sorted(((k, dict(v)) for k, v in workflows.items()), key=lambda kv: -sum(x["minutes"] for x in kv[1].values())),
+        "branches": sorted(((k, dict(v)) for k, v in branches.items() if lost(v)), key=lambda kv: -lost(kv[1])),
+        "repeated": repeated_work(runs),
+        "queue": sorted(({"runner": k, "n": len(v), "median": pct(v, .5), "p90": pct(v, .9)} for k, v in queue.items()),
+                        key=lambda x: -x["p90"]),
+    }
+
+
+def report_waste(s, out=None):
+    w = (out or sys.stdout).write
+
+    def results(t):
+        return ", ".join(f"{k} {v['builds']} ({v['minutes']:.0f} min)" for k, v in sorted(t.items(), key=lambda kv: -kv[1]["minutes"]))
+    w(f"== waste: {s['builds']} builds, {s['minutes']:.0f} runner minutes\n")
+    w(f"by result: {results(s['results'])}\n")
+    if s["reruns"]["builds"]:
+        w(f"reruns: {s['reruns']['builds']} builds run again, {s['reruns']['minutes']:.0f} min in the attempts after the first\n")
+    if s["unserved"]["jobs"]:
+        w(f"not counted: {s['unserved']['jobs']} jobs ended before they got a runner, after {s['unserved']['minutes']:.0f} min of waiting\n")
+    w("by workflow:\n")
+    for name, t in s["workflows"]:
+        w(f"  {name}: {results(t)}\n")
+    if s["branches"]:
+        w("branches that lost the most to builds that did not pass:\n")
+        for name, t in s["branches"][:TOP_ROWS]:
+            w(f"  {name}: {results(t)}\n")
+    if s["repeated"]:
+        w(f"same tree again: {sum(x['minutes'] for x in s['repeated']):.0f} min in jobs that had already passed on the same tree, over "
+          f"{len(s['repeated'])} trees (a pull request's build also holds its base, so check that the base stood still)\n")
+        for x in s["repeated"][:TOP_ROWS]:
+            again = "; ".join(f"{a['jobs']} jobs of {a['workflow']} ({a['event']}, {a['branch']})" for a in x["again"])
+            w(f"  {x['tree'][:10]}: {x['minutes']:.0f} min, {x['builds']} builds; again: {again}\n")
+    if s["queue"]:
+        w("waiting for a runner:\n")
+        for q in s["queue"]:
+            w(f"  {q['runner']}: n={q['n']} median {fmt(q['median'])} p90 {fmt(q['p90'])}\n")
+
+
 def report(summary, out=None):
     w = (out or sys.stdout).write
     for wf, s in sorted(summary.items(), key=lambda kv: -(kv[1]["wall_median"] or 0)):
@@ -385,6 +479,7 @@ def main(argv=None, api=api_runner):
         print("no finished runs")
         return 1
     report(summarize(runs))
+    report_waste(waste(runs))
     return 0
 
 
