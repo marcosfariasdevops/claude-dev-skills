@@ -123,6 +123,17 @@ class Period(unittest.TestCase):
         got = list(timings.github_listing(api, "o/r", "", 1_700_000_000, 1_800_000_000))
         self.assertEqual([r["id"] for r in got], list(range(1500)))
 
+    def test_a_listing_that_was_cut_says_so(self):
+        page = [{"id": i, "created_at": T0, "path": "ci.yml"} for i in range(100)]
+        with redirect_stdout(io.StringIO()) as out:
+            list(timings.github_listing(lambda argv: {"workflow_runs": page}, "o/r", "", until=1_800_000_000))
+        self.assertIn("the listing was cut", out.getvalue())
+
+    def test_a_branch_name_is_encoded(self):
+        api = FakeGitHub({1: ci_run(200)})
+        timings.github_runs(api, "o/r", 5, branch="feat/a&b")
+        self.assertIn("&branch=feat%2Fa%26b", api.calls[0][2])
+
     def test_a_bad_time_is_refused(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             timings.main(["--since", "yesterday"])
@@ -238,6 +249,7 @@ class Forgejo(unittest.TestCase):
             {"workflow_id": "ci.yml", "run_number": 7, "name": "build", "status": "failure", "event": "pull_request",
              "head_branch": "x", "created_at": T0, "run_started_at": at(5), "updated_at": at(125)},
             {"workflow_id": "ci.yml", "run_number": 8, "name": "check", "status": "running", "created_at": T0},
+            {"workflow_id": "ci.yml", "run_number": 8, "name": "lint", "status": "success", "created_at": T0, "run_started_at": at(5), "updated_at": at(6)},
         ]
         api = lambda argv: {"workflow_runs": tasks if re.search(r"page=1(&|$)", argv[2]) else []}  # noqa: E731
         runs = timings.forgejo_runs(api, "o/r", 10)
@@ -301,6 +313,19 @@ class Waste(unittest.TestCase):
 
     def test_a_tree_run_again_after_a_failure_is_no_repeat(self):
         self.assertEqual(timings.waste([build(1, 0, "failure", passed="failure"), build(2, 2000)])["repeated"], [])
+
+    def test_a_pass_that_did_nothing_is_no_pass_of_the_work(self):
+        idle, full = build(1, 0, seconds=10), build(2, 2000)
+        idle["jobs"][0]["steps"].append({"name": "gradle", "started": 0, "completed": 0, "conclusion": "skipped"})
+        full["jobs"][0]["steps"].append({"name": "gradle", "started": 2000, "completed": 2600, "conclusion": "success"})
+        self.assertEqual(timings.waste([idle, full])["repeated"], [])
+
+    def test_a_failed_attempt_keeps_its_minutes_when_a_rerun_passes(self):
+        first = [dict(job("a", 0, 60), run_attempt=1), dict(job("b", 0, 120, "failure"), run_attempt=1)]
+        again = [dict(job("a", 0, 60), run_attempt=2), dict(job("b", 610, 700), run_attempt=2)]
+        fake = FakeGitHub({1: ({"path": "ci.yml", "conclusion": "success", "run_attempt": 2}, first + again)})
+        runs = timings.github_runs(lambda argv: {"conclusion": "failure"} if argv[2].endswith("/attempts/1") else fake(argv), "o/r", 5)
+        self.assertEqual(timings.waste(runs)["results"], {"success": {"builds": 1, "minutes": 1.5}, "failure": {"builds": 0, "minutes": 3}})
 
     def test_the_wait_for_a_runner(self):
         self.assertEqual(timings.waste([build(1, 100)])["queue"], [{"runner": "linux", "n": 1, "median": 30, "p90": 30}])

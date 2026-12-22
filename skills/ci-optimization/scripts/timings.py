@@ -27,6 +27,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 # why: a job that starts within this many seconds of another's end is taken to have waited for it
 LINK_SLACK = 10
@@ -249,6 +250,7 @@ def github_listing(api, repo, query, since=None, until=None):
                     yield r
             oldest = ts(items[-1]["created_at"])
         if since is None or oldest == until:
+            print(f"the listing was cut after {len(seen)} runs, there are older ones: give --since to read a whole period")
             return
         until = oldest
 
@@ -306,7 +308,7 @@ def normal_run(r, jobs):
 def github_runs(api, repo, limit, workflow=None, branch=None, event=None, since=None, until=None, held=None):
     """held maps run ids to runs read before: one with no newer attempt is not read again, and each run read is added."""
     held = {} if held is None else held
-    query = "".join(f"&{k}={v}" for k, v in (("branch", branch), ("event", event)) if v)
+    query = "".join(f"&{k}={quote(v, safe='')}" for k, v in (("branch", branch), ("event", event)) if v)
     chosen = []
     for r in github_listing(api, repo, query, since, until):
         if limit is not None and len(chosen) >= limit:
@@ -316,7 +318,10 @@ def github_runs(api, repo, limit, workflow=None, branch=None, event=None, since=
 
     def read(r):
         if held.get(r["id"], {}).get("attempts") != (r.get("run_attempt") or 1):
-            held[r["id"]] = normal_run(r, github_jobs(api, f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all"))
+            run = normal_run(r, github_jobs(api, f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all"))
+            run["results"] = [api(["gh", "api", f"repos/{repo}/actions/runs/{r['id']}/attempts/{n}"]).get("conclusion")
+                              for n in range(1, run["attempts"])] + [run["conclusion"]]
+            held[r["id"]] = run
         return held[r["id"]]
     return side_by_side(read, chosen)
 
@@ -326,7 +331,7 @@ FORGEJO_DONE = {"success", "failure", "cancelled", "skipped"}
 
 def forgejo_runs(api, repo, limit, workflow=None, branch=None, event=None, since=None, until=None):
     """Forgejo lists jobs (tasks), not runs: they are grouped back into runs by workflow and run number."""
-    grouped, page = {}, 1
+    grouped, unfinished, page = {}, set(), 1
     while (len(grouped) < limit if limit is not None else True) and (since is not None or page <= 20):
         items = api(["tea", "api", f"/repos/{repo}/actions/tasks?limit=50&page={page}"]).get("workflow_runs", [])
         if not items:
@@ -334,9 +339,12 @@ def forgejo_runs(api, repo, limit, workflow=None, branch=None, event=None, since
         for t in items:
             wf = t.get("workflow_id") or t.get("name")
             seen = {"workflow": wf, "branch": t.get("head_branch"), "event": t.get("event"), "created": ts(t.get("created_at"))}
-            if t.get("status") not in FORGEJO_DONE or not wanted(seen, workflow, branch, event, since, until):
+            if not wanted(seen, workflow, branch, event, since, until):
                 continue
             key = (wf, t.get("run_number"))
+            if t.get("status") not in FORGEJO_DONE:
+                unfinished.add(key)
+                continue
             run = grouped.setdefault(key, {"id": t.get("run_number"), "workflow": wf, "event": t.get("event"),
                                            "branch": t.get("head_branch"), "sha": t.get("head_sha"), "conclusion": None, "created": ts(t.get("created_at")),
                                            "jobs": []})
@@ -346,7 +354,9 @@ def forgejo_runs(api, repo, limit, workflow=None, branch=None, event=None, since
         if since is not None and all((ts(t.get("created_at")) or 0) < since for t in items):
             break
         page += 1
-    runs = list(grouped.values())[:limit]
+        if since is None and page > 20 and (limit is None or len(grouped) < limit):
+            print("the listing was cut after 1000 jobs, there may be older ones: give --since to read a whole period")
+    runs = [run for key, run in grouped.items() if key not in unfinished][:limit]
     for run in runs:
         states = {j["conclusion"] for j in run["jobs"]}
         run["conclusion"] = next((s for s in ("failure", "cancelled") if s in states), "success")
@@ -449,8 +459,9 @@ def summarize(runs):
 
 
 def job_key(run, j):
-    """What makes two jobs the same work on one tree: the name (a called workflow's job is 'caller / name') and the steps."""
-    steps = tuple(s["name"] for s in j["steps"] if not s["name"].startswith("Post "))
+    """What makes two jobs the same work on one tree: the name (a called workflow's job is 'caller / name') and the
+    steps that ran: a job that passed because it had nothing to do did not do the work."""
+    steps = tuple(s["name"] for s in j["steps"] if s["conclusion"] != "skipped" and not s["name"].startswith("Post "))
     return (j["name"].rsplit(" / ", 1)[-1], steps) if steps else (run["workflow"], j["name"])
 
 
@@ -484,10 +495,12 @@ def waste(runs):
     results, workflows, branches = tally(), defaultdict(tally), defaultdict(tally)
     queue, reruns = defaultdict(list), {"builds": 0, "minutes": 0}
     for r in runs:
-        minutes = sum(worked(j) for j in every_job(r)) / 60
+        ended = r.get("results") or [r["conclusion"]]
         for t in (results, workflows[r["workflow"]], branches[r.get("branch") or "-"]):
             t[r["conclusion"] or "unknown"]["builds"] += 1
-            t[r["conclusion"] or "unknown"]["minutes"] += minutes
+            for j in every_job(r):
+                # why: a failed attempt used its minutes on a failure, whatever a rerun made of the build
+                t[ended[min(j.get("attempt", 1), len(ended)) - 1] or "unknown"]["minutes"] += worked(j) / 60
         if r.get("attempts", 1) > 1:
             reruns["builds"] += 1
             reruns["minutes"] += sum(worked(j) for j in every_job(r) if j.get("attempt", 1) > 1) / 60
@@ -554,7 +567,7 @@ def report_waste(s, out=None):
     def results(t):
         return ", ".join(f"{k} {v['builds']} ({v['minutes']:.0f} min)" for k, v in sorted(t.items(), key=lambda kv: -kv[1]["minutes"]))
     w(f"== waste: {s['builds']} builds, {s['minutes']:.0f} runner minutes\n")
-    w(f"by result: {results(s['results'])}\n")
+    w(f"by result (a build under its last attempt, minutes under the attempt that used them): {results(s['results'])}\n")
     if s["reruns"]["builds"]:
         w(f"reruns: {s['reruns']['builds']} builds run again, {s['reruns']['minutes']:.0f} min in the attempts after the first\n")
     if s["unserved"]["jobs"]:
