@@ -2,7 +2,7 @@
 
 Prefix `AG-`. How the people and agents who push, review and merge use a pipeline that is already written. The other files change the workflow; these rules change habits, so they fit in a repository's contributor instructions.
 
-All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism, the advice comes from measurement. "The measured session" is one repository, 14 hours of parallel work, 671 runs, 5,058 runner minutes.
+All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism, and `Basis` says whether the advice rests on measured runs or on reasoning from that mechanism. The measurements show what a habit cost, not what the rule saved. "The measured session" is one repository, 14 hours of parallel work, 671 runs, 5,058 runner minutes.
 
 "Gate" is the set of checks a merge waits for. "Integration pull request" is one whose head is a shared branch that other pull requests merge into.
 
@@ -13,7 +13,7 @@ All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-- Basis: measurement. In the measured session 69 cancelled builds took 1,363 runner minutes (27 %) and gave no answer.
+- Basis: measurement. In the measured session 69 cancelled builds took 1,363 runner minutes (27 %) and gave no answer; how many of them came from split pushes was not counted.
 - Measure: runner minutes of cancelled runs, as a share of all; pushes per review round.
 
 Every push restarts the gate, and with `cancel-in-progress` it throws away the minutes the running one has spent. Commit each fix apart, push once. Before a push or merge that restarts a long gate, wait for the second approved change when it is due within one gate's length.
@@ -64,7 +64,7 @@ Branch from the integration branch, merge the open branches in, and start the fu
 - Applies: github
 - Level: must
 - Source: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs
-- Basis: measurement. Observed in the measured session but not counted apart; measure it before giving it a saving.
+- Basis: reasoning. A rerun uses the commit of the original run, so it can only change the result of a failure from outside the change. No saving was measured.
 - Measure: runs with more than one attempt, and how many of them ended with the same failure.
 
 `gh run view <id> --log-failed`, then `gh run rerun <id> --failed` for a runner, network or service fault, which leaves the passed jobs alone. A rerun uses the same commit, so a fault in the change fails again. Note a rerun that passes as flaky, with the test's name and the run, where the repository tracks its issues: a second note is a reason to fix the test.
@@ -89,7 +89,7 @@ Branch from the integration branch, merge the open branches in, and start the fu
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
-- Basis: measurement. Observed in the measured session but not counted apart; measure it before giving it a saving.
+- Basis: reasoning. Two waits side by side take the longer one, not the sum, and GitHub itself dismisses a stale approval only when the diff changes. No saving was measured.
 - Measure: time from the green gate to the merge, and reviews repeated on an unchanged diff.
 
 Start both on the same push, so the wait is the longer of the two and not their sum; the findings of both then go into one push (AG-01). Write down what does not need a new review, for example a merge of the base without conflicts or regenerated files, and let a script compare the diff with the approved one. The gate still runs on the new commit.
@@ -101,7 +101,7 @@ Start both on the same push, so the wait is the longer of the two and not their 
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue
-- Basis: measurement. In the measured session many authors merged on their own into one integration branch, and each merge restarted its gate (the 20 cancelled runs of AG-03).
+- Basis: reasoning. AG-01 and AG-03 need someone who sees every waiting merge; the 20 cancelled runs of AG-03 are the cost of merging without that. The saving of a coordinator was not measured.
 - Measure: merges into the integration branch per finished gate: near 1 with a long gate means nobody batches.
 
 "Ready" means approved, green and up to date with the base. The coordinator picks the order, batches the merges between gates (AG-01, AG-03) and is the only one who merges. GitHub's merge queue is this owner as a feature, with a minimum group size and a wait time; use it where the repository has it.

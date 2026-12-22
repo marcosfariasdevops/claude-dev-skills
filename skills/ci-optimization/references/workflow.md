@@ -44,8 +44,10 @@ Map changed paths to modules, close over reverse dependencies, run their tasks; 
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/rest/actions/artifacts
+- Basis: measurement. In one repository a release ran the full gate four times on one tree hash, about 28 minutes of waiting after the first green run.
+- Measure: finished gate runs per tree hash, above one.
 
-Pull request, push, release pull request and push can all run the full gate on identical files (about 28 minutes of waiting after the first green run in one measured release). `git rev-parse 'HEAD^{tree}'` in the checkout names the files whatever the commit. The gate's last job, which `needs:` every other one, uploads an artifact named `gate-<tree>`; a first step of a later run looks it up (`gh api "repos/OWNER/NAME/actions/artifacts?name=gate-<tree>"`) and skips the costly steps only when all of this holds:
+Pull request, push, release pull request and push can all run the full gate on identical files. `git rev-parse 'HEAD^{tree}'` in the checkout names the files whatever the commit. The gate's last job, which `needs:` every other one, uploads an artifact named `gate-<tree>`; a first step of a later run looks it up (`gh api "repos/OWNER/NAME/actions/artifacts?name=gate-<tree>"`) and skips the costly steps only when all of this holds:
 - the tree hash is the same, taken from the checkout: a pull request run tests the merge commit, not the head;
 - the run that uploaded it is finished with `success` and is a run of the gate's workflow in this repository (`workflow_run.head_repository_id`): a fork's run could upload any name;
 - that run left no job or module out: a run narrowed by WF-03 or WF-04 records nothing.
@@ -58,6 +60,8 @@ Any other answer, an API error included, runs the gate. Skip steps, not the work
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+- Basis: measurement. In one repository an integration pull request restarted its gate at every merge, and 20 of its 29 runs were cancelled.
+- Measure: cancelled runs over all runs of the integration pull request.
 
 Without `cancel-in-progress` a group keeps one run going and, by default, only the newest one pending, so each gate ends and the next one covers every merge since. Keep WF-01's group and exempt the shared heads: `cancel-in-progress: ${{ github.event_name == 'pull_request' && github.head_ref != 'dev' && !startsWith(github.head_ref, 'integration/') }}` (with the repository's own branch names).
 **Pitfall:** `queue: max` keeps every pending run instead of the newest one, so the gate runs once per merge. A replaced pending run shows as cancelled although it cost nothing: leave it out when counting waste.
@@ -68,8 +72,10 @@ Without `cancel-in-progress` a group keeps one run going and, by default, only t
 - Applies: github, release
 - Level: should
 - Source: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
+- Basis: measurement. In one repository the package builds were the longest jobs and the only ones that queued for a runner.
+- Measure: the package jobs' time and queue time against the rest of the gate, and how many of their runs changed a packaging input.
 
-Installers and images are often the longest jobs and need the scarcest runners. On a pull request, build them only when their inputs change: the packaging files, the dependency lockfile, the build tool's version and the workflow itself (WF-03). A `schedule` run catches the rest within a day, and the release always builds them.
+Installers and images can hold the scarcest runners. On a pull request, build them only when their inputs change: the packaging files, the dependency lockfile, the build tool's version and the workflow itself (WF-03). A `schedule` run catches the rest within a day, and the release always builds them.
 **Pitfall:** `schedule` runs only on the default branch, so check out the integration branch explicitly when it is another one. Someone has to read the nightly result: a red night that nobody sees moves the failure to the release.
 **Not when:** the gate tests the package itself, the package is the only product (a container image), or it builds in about the time of the other jobs.
 
