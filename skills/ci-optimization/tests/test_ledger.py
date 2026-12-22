@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import ledger  # noqa: E402
@@ -36,7 +36,9 @@ class PrApi:
         return {"mergedAt": self.merged}
 
 
-class LedgerTest(unittest.TestCase):
+class LedgerCase(unittest.TestCase):
+    """A ledger of its own, and the commands the tests call."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         os.environ["CI_OPT_LEDGER"] = os.path.join(self.dir, "ledger.jsonl")
@@ -74,6 +76,8 @@ class LedgerTest(unittest.TestCase):
     def after(self, tools, n=5, with_tools=True):
         return [run(100 + i, LANDED + DAY * (i + 1), tools, with_tools=with_tools) for i in range(n)]
 
+
+class LedgerTest(LedgerCase):
     def test_record_keeps_a_baseline(self):
         code, out = self.record(self.before())
         self.assertEqual(code, 0)
@@ -157,6 +161,83 @@ class LedgerTest(unittest.TestCase):
         self.record(self.before())
         _, out = self.main("verify", "--repo", "o/other", "--forge", "github", "--load", self.runs_file(self.after(30)))
         self.assertEqual(out, "nothing pending for o/other\n")
+
+
+def gate(rid, created, seconds, other=300, event="pull_request", conclusion="success"):
+    """A run with an `other` job and a `build` job whose work step takes seconds, or is skipped when seconds is None."""
+    def timed(name, start, took, **more):
+        end = "skipped" if took is None else "success"
+        return {"name": name, "started": start, "completed": start + (took or 0), "conclusion": end, **more}
+    build = timed("build", created + 5, 5 + (seconds or 0), steps=[timed("work", created + 10, seconds)])
+    return {"id": rid, "workflow": "ci.yml", "event": event, "branch": "x", "conclusion": conclusion, "created": created,
+            "jobs": [build, timed("other", created, other, steps=[])]}
+
+
+class KindOfRuns(LedgerCase):
+    """Changes that skip work, and runs that cannot be compared."""
+
+    def judge(self, before, after, *more, step=True):
+        self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--job", "build",
+                  *(["--step", "work"] if step else []), "--change", "c", "--pr", "7", *more,
+                  "--load", self.runs_file([gate(i, LANDED - DAY * (i + 1), **r) for i, r in enumerate(before)]))
+        _, out = self.verify([gate(100 + i, LANDED + DAY * (i + 1), **r) for i, r in enumerate(after)])
+        return ledger.load()[-1], out
+
+    def test_a_skip_is_judged_by_runner_time_with_skips_as_zero(self):
+        # why: the median of the runs that still do the work goes up, from 100 to 400, while a run costs less
+        e, out = self.judge([{"seconds": 100}] * 3 + [{"seconds": 400}] * 2, [{"seconds": None}] * 4 + [{"seconds": 400}])
+        self.assertEqual((e["status"], e["level"], e["saved"]), ("confirmed", "runner", 140))
+        self.assertIn("3m40s -> 1m20s of runner time per run, skipped runs as zero (5 runs after, 80% skipped)", out)
+
+    def test_a_job_skipped_as_a_whole_counts_as_zero(self):
+        after = [gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)]
+        for r in after:
+            r["jobs"][0].update(conclusion="skipped", steps=[])
+        self.assertEqual(ledger.runner_time(after, "build", "work")["skipped"], 1)
+        self.assertEqual(ledger.runner_time(after, "build")["target"], 0)
+
+    def test_other_work_makes_it_inconclusive_and_says_why(self):
+        e, out = self.judge([{"seconds": 12, "other": 60}] * 5, [{"seconds": 115, "other": 900}] * 5)
+        self.assertEqual((e["status"], e["saved"]), ("inconclusive", None))
+        self.assertIn("the other jobs took 1m00s of runner time per run before and 15m00s after", out)
+
+    def test_other_events_make_it_inconclusive(self):
+        e, out = self.judge([{"seconds": 100}] * 5, [{"seconds": 20, "event": "push"}] * 5)
+        self.assertEqual(e["status"], "inconclusive")
+        self.assertIn("pull_request started 100% of the runs before and 0% after", out)
+
+    def test_an_old_baseline_without_runner_time_cannot_judge_a_skip(self):
+        self.judge([{"seconds": 100}] * 5, [])
+        entries = ledger.load()
+        del entries[0]["before"]["runner"]
+        ledger.save(entries)
+        _, out = self.verify([gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)])
+        self.assertIn("inconclusive: 100% of the runs after skip it, and this baseline has no runner time", out)
+
+    def test_runner_time_can_be_the_metric(self):
+        e, _ = self.judge([{"seconds": 400}] * 5, [{"seconds": 100}] * 5, "--metric", "runner", step=False)
+        self.assertEqual((e["status"], e["level"], e["saved"]), ("confirmed", "runner", 300))
+
+    def test_a_time_verdict_shows_the_runner_time_too(self):
+        _, out = self.judge([{"seconds": 400}] * 5, [{"seconds": 100}] * 5)
+        self.assertIn("whole run 11m45s -> 6m45s of runner time", out)
+
+    def test_no_runs_after_the_change_says_so(self):
+        _, out = self.judge([{"seconds": 400}] * 5, [])
+        self.assertIn("inconclusive: 0 runs after the change, need 5", out)
+
+    def test_a_rerun_does_not_count_toward_runner_time(self):
+        runs = [gate(1, 0, 100), dict(gate(2, 0, None), attempts=2)]
+        self.assertEqual(ledger.runner_time(runs, "build", "work")["n"], 1)
+
+    def test_a_verdict_can_be_taken_back(self):
+        self.judge([{"seconds": 100}] * 5, [{"seconds": 300}] * 5)
+        self.assertEqual(self.main("retract", "1", "--because", "the runs had other work")[0], 0)
+        self.assertEqual(ledger.rule_stats(ledger.load()), {})
+        self.assertIn("regressed taken back: the runs had other work", self.main("list", "--repo", "o/r", "--forge", "github")[1])
+        self.assertIn("nothing pending", self.verify([])[1])
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.main("retract", "1", "--because", "again")[0], 2)
 
 
 class LedgerPathTest(unittest.TestCase):
