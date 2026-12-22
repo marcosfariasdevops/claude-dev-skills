@@ -2,7 +2,7 @@
 
 Prefix `AG-`. How the people and agents who push, review and merge use a pipeline that is already written. The other files change the workflow; these rules change habits, so they fit in a repository's contributor instructions.
 
-All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism, and `Basis` says whether the advice rests on measured runs or on reasoning from that mechanism. The measurements show what a habit cost, not what the rule saved. "The measured session" is one repository, 14 hours of parallel work, 671 runs, 5,058 runner minutes.
+All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism, and `Basis` says whether the advice rests on measured runs or on reasoning from that mechanism. The measurements show what a habit cost, not what the rule saved. "The measured session" is one repository, 14 hours of parallel work, 671 runs, about 4,950 runner minutes.
 
 "Gate" is the set of checks a merge waits for. "Integration pull request" is one whose head is a shared branch that other pull requests merge into.
 
@@ -13,7 +13,7 @@ All of them carry a `Basis` line (`FORMAT.md`): `Source` documents the mechanism
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-- Basis: measurement. In the measured session 69 cancelled builds took 1,363 runner minutes (27 %) and gave no answer; how many of them came from split pushes was not counted.
+- Basis: measurement. In the measured session 69 cancelled builds took 1,271 runner minutes (26 %) and gave no answer; how many of them came from split pushes was not counted.
 - Measure: runner minutes of cancelled runs, as a share of all; pushes per review round.
 
 Every push restarts the gate, and with `cancel-in-progress` it throws away the minutes the running one has spent. Commit each fix apart, push once. Before a push or merge that restarts a long gate, wait for the second approved change when it is due within one gate's length.
@@ -38,7 +38,7 @@ A pull request run checks the merge of head and base, so a red base makes every 
 - Applies: github
 - Level: should
 - Source: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-- Basis: measurement. In the measured session one integration pull request restarted its gate at every merge: 20 of its 29 runs were cancelled, 922 runner minutes with the package builds beside them.
+- Basis: measurement. In the measured session one integration pull request restarted its gate at every merge: 20 of its 29 runs were cancelled, 829 runner minutes with the package builds beside them.
 - Measure: cancelled runs over all runs of the integration pull request.
 
 Hold the merges that are ready until the gate ends, then merge them together. WF-12 makes the workflow do the same for merges that arrive anyway.
