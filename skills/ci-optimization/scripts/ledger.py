@@ -8,13 +8,14 @@
   ledger.py verify [ID] [--min-runs N] [--load runs.json]  verdicts for this repository's pending entries
   ledger.py verify ID --benchmark FILE                the verdict for one entry recorded with --benchmark
   ledger.py note ID TEXT                              a lesson learned from the entry
-  ledger.py retract ID --because TEXT                 takes a verdict back; stats leaves the entry out
+  ledger.py retract ID --because TEXT                 takes a verdict back or closes an entry; stats leaves it out
   ledger.py list [--all]                              this repository's entries (--all: every repository)
   ledger.py stats [--json]                            per rule: verdicts and the seconds actually saved
   ledger.py import PATH                               this repository's entries from another ledger file
 
-A verdict compares the medians of what passed, or with --metric runner the runner time per run with skipped work as zero. It
-stays inconclusive, with the reason, when the runs before and after did a different kind of work or more of them fail.
+A verdict compares the medians of passed runs that did the same work: the same event, jobs and steps ran. It is inconclusive,
+with the reason, when too few did or more of them fail. With --metric runner, for a change that skips work, verify prints the
+runner time per run with skipped work as zero, and only a benchmark can give a verdict.
 
 The ledger is a JSON-lines file in the repository it measures (.ci-optimization/ledger.jsonl at the top level of the
 checkout; CI_OPT_LEDGER overrides it), committed, so everyone who clones the repository has its fixes and verdicts.
@@ -22,6 +23,7 @@ checkout; CI_OPT_LEDGER overrides it), committed, so everyone who clones the rep
 """
 
 import argparse
+import hashlib
 import json
 import os
 import statistics
@@ -42,12 +44,8 @@ BENCHMARK_MIN_RUNS = 3
 FETCH_LIMIT = 50
 LEVELS = ("step", "job", "wall")
 FINISHED = ("success", "failure", "timed_out")
-# why: past these, the runs before and after did different work, and their times say nothing about the change
-SHIFT = 0.2
+# why: a flaky test fails now and then; a change that breaks the target fails more often than that
 FAILED_SHIFT = 0.1
-KIND_SHIFT = 0.5
-OTHERS_FACTOR = 1.5
-OTHERS_FLOOR = 60
 
 
 LEDGER = os.path.join(".ci-optimization", "ledger.jsonl")
@@ -127,92 +125,36 @@ def runner_time(runs, job, step, exact):
             "spread": max(mine) - min(mine)}
 
 
-def found_caches(runs):
-    """The share of caches the runs found, "none" when they use none, "unknown" without their logs."""
-    if not any("cache" in j for r in runs for j in r["jobs"]):
-        return "unknown"
-    hit, miss = (sum(x) for x in zip(*(benchmark.cache_use(r) for r in runs)))
-    return round(hit / (hit + miss), 3) if hit + miss else "none"
+def work_of(run, job, step):
+    """What the run did: its event, the jobs that ran, and the steps that ran in the measured job, or in every job for the wall
+    time. Two runs with the same answer had the same work to do."""
+    ran = [j for j in run["jobs"] if j["conclusion"] != "skipped"]
+    scope = [j for j in ran if not job or job in (j["name"], timings.family(j["name"]))]
+    done = [run.get("event"), sorted(j["name"] for j in ran), sorted([j["name"], s] for j in scope for s in benchmark.steps_run(j))]
+    return hashlib.sha256(json.dumps(done).encode()).hexdigest()[:16]
 
 
-def kind_of(runs, job, step, exact):
-    """What tells which work the runs had to do: shares of the runs per event, failed and skipped targets, the caches, and per
-    other job group [the share of runs it ran in, its mean runner seconds]."""
-    if not runs:
-        return None
-    n, events, others = len(runs), {}, {}
-    failed = skipped = 0
-    for r in runs:
-        events[r.get("event") or "-"] = events.get(r.get("event") or "-", 0) + 1
-        mine = targets(r, job, exact) if job else []
-        failed += any(j["conclusion"] not in ("success", "skipped", "cancelled", "neutral") for j in mine) if job else r["conclusion"] != "success"
-        items = steps_of(mine, step) if step else mine
-        skipped += bool(items) and all(x["conclusion"] == "skipped" for x in items)
-        groups = {}
-        for j in r["jobs"]:
-            if not any(j is m for m in mine):
-                groups.setdefault(timings.family(j["name"]), []).append(timings.worked(j))
-        for name, times in groups.items():
-            ran, took = others.get(name, (0, 0))
-            others[name] = (ran + any(times), took + sum(times))
-    return {"n": n, "events": {k: round(v / n, 3) for k, v in events.items()}, "failed": round(failed / n, 3), "skipped": round(skipped / n, 3),
-            "caches": found_caches(runs), "others": {k: [round(ran / n, 3), round(took / n, 1)] for k, (ran, took) in others.items()}}
-
-
-def not_comparable(entry, after):
-    """Why the runs before and after the change of an entry do not show what it did, or None."""
-    b, a = entry["before"].get("kind"), after["kind"]
-    job, repeats, by_runner = entry["job"], bool(entry.get("benchmark")), entry.get("metric") == "runner"
-    if not a:
-        return None
-    if not b:
-        # why: a baseline of an older version says nothing about its runs
-        return f"{a['skipped']:.0%} of the runs after skip the work, and this baseline does not say how many did before" if a["skipped"] >= SHIFT else None
-    if a["failed"] - b["failed"] > FAILED_SHIFT:
-        return f"{job or 'the run'} failed in {b['failed']:.0%} of the runs before and {a['failed']:.0%} after"
-    skips = abs(a["skipped"] - b["skipped"]) >= SHIFT
-    if skips and not by_runner:
-        return (f"{b['skipped']:.0%} of the runs before and {a['skipped']:.0%} after skip the work; a change that skips work is recorded with "
-                "--metric runner")
-    for event in sorted(set(b["events"]) | set(a["events"])):
-        x, y = b["events"].get(event, 0), a["events"].get(event, 0)
-        if abs(x - y) > KIND_SHIFT:
-            return f"{event} started {x:.0%} of the runs before and {y:.0%} after"
-    x, y = b["others"], a["others"]
-    # why: without a job the change can be to split or fold jobs, so one that only one side lists says nothing
-    for name in sorted(set(x) | set(y) if job else set(x) & set(y)):
-        ran = x.get(name, (0, 0))[0], y.get(name, (0, 0))[0]
-        if abs(ran[0] - ran[1]) > KIND_SHIFT:
-            return f"the job {name} ran in {ran[0]:.0%} of the runs before and {ran[1]:.0%} after, so the runs had different work to do"
-    if job:
-        both = set(x) & set(y)
-        x, y = sum(x[n][1] for n in both), sum(y[n][1] for n in both)
-        if max(x, y) >= OTHERS_FLOOR and max(x, y) > OTHERS_FACTOR * min(x, y):
-            return f"the other jobs took {timings.fmt(x)} of runner time per run before and {timings.fmt(y)} after, so the runs had different work to do"
-        if skips and not repeats and not min(x, y):
-            return "no other job shows whether the runs that skip the work had any to do"
-    if repeats and b["caches"] != a["caches"]:
-        x, y = b["caches"], a["caches"]
-        if isinstance(x, str) or isinstance(y, str) or abs(x - y) > SHIFT:
-            return "caches found: " + ", ".join(f"{v if isinstance(v, str) else format(v, '.0%')} {side}" for v, side in ((x, "before"), (y, "after")))
-    return None
-
-
-def measure(runs, workflow, job=None, step=None):
-    """What a baseline or a verdict holds. Per level the {median, p90, n} of what passed, or None; the runner time per run; the
-    kind of runs. A job name that matches no job exactly matches the jobs of that matrix family. Runs that were run again
-    are left out: a rerun can skip every job or carry jobs over."""
+def measure(runs, workflow, job=None, step=None, work=None, repeats=False):
+    """What a baseline or a verdict holds: per level the {median, p90, n} of the passed runs that did one kind of work, or None.
+    That is work, or without it the most common kind; all of them for the repeats of a benchmark. A job name that matches no
+    job exactly matches the jobs of that matrix family. Runs that were run again are left out: a rerun can skip every job or
+    carry jobs over."""
     runs = [r for r in runs if r["workflow"] == workflow and r["conclusion"] in FINISHED and r.get("attempts", 1) == 1]
     passed = [r for r in runs if r["conclusion"] == "success"]
     exact = any(j["name"] == job for r in runs for j in r["jobs"])
-    jobs = [targets(r, job, exact) if job else [] for r in runs]
-    return {
-        "wall": stat([[w] for w in (timings.wall(r) for r in passed) if w is not None]),
-        "job": stat([seconds(js) for js in jobs]),
-        "step": stat([seconds(steps_of([j for j in js if j["conclusion"] == "success"], step)) for js in jobs]) if step else None,
-        "runner": runner_time(passed, job, step, exact),
-        "kind": kind_of(runs, job, step, exact),
-    }
+    failed = [r for r in runs if (any(j["conclusion"] in FINISHED[1:] for j in targets(r, job, exact)) if job else r["conclusion"] != "success")]
+    out = {"runner": runner_time(passed, job, step, exact), "failed": round(len(failed) / len(runs), 3) if runs else 0}
+    if repeats:
+        out["side"] = benchmark.side(passed)
+    else:
+        kinds = [work_of(r, job, step) for r in passed]
+        out["work"] = work or max(kinds, key=kinds.count, default=None)
+        passed = [r for r, kind in zip(passed, kinds) if kind == out["work"]]
+    jobs = [targets(r, job, exact) if job else [] for r in passed]
+    out["wall"] = stat([[w] for w in (timings.wall(r) for r in passed) if w is not None])
+    out["job"] = stat([seconds(js) for js in jobs])
+    out["step"] = stat([seconds(steps_of(js, step)) for js in jobs]) if step else None
+    return out
 
 
 def resolve(a):
@@ -240,42 +182,31 @@ def merged_at(api, repo, forge, pr):
     return timings.ts(data.get("merged_at"))
 
 
-def judged(before, after, noise=0):
-    saved = before - after
-    threshold = max(REL_THRESHOLD * before, ABS_THRESHOLD, noise)
-    return ("confirmed" if saved >= threshold else "regressed" if -saved >= threshold else "no-effect"), saved
-
-
-def spread_of(before, after, repeats):
-    """How far the repeats of one commit lie apart; runs of different commits differ for other reasons."""
-    return max(before.get("spread", 0), after.get("spread", 0)) if repeats else 0
-
-
-def verdict(before, after, min_runs, repeats=False, levels=LEVELS):
-    """(status, level, saved seconds) from the first level both sides measured; inconclusive below min_runs. With repeats,
-    a difference smaller than how far the repeats lie apart is no effect."""
-    for level in levels:
-        b, a = before.get(level), after.get(level)
-        # why: a step the fix removed, or a job it renamed, is judged by the level above it
-        if not b or not a:
-            continue
-        if a["n"] < min_runs:
-            return "inconclusive", level, None
-        value = "target" if level == "runner" else "median"
-        status, saved = judged(b[value], a[value], spread_of(b, a, repeats))
-        return status, level, saved
-    return "inconclusive", None, None
-
-
 def judge(entry, after, min_runs):
-    """(status, level, saved, why): verdict() for an entry, and inconclusive with the reason when the runs do not show it."""
-    levels = ("runner",) if entry.get("metric") == "runner" else LEVELS
-    status, level, saved = verdict(entry["before"], after, min_runs, bool(entry.get("benchmark")), levels)
-    why = not_comparable(entry, after)
-    if status == "inconclusive":
-        few = f"{after[level]['n'] if level else 0} passed runs after the change, need {min_runs}"
-        return status, level, None, f"{few}; {why}" if why else few
-    return ("inconclusive", level, None, why) if why else (status, level, saved, None)
+    """(status, level, saved, why): the verdict from the first level both sides measured, or inconclusive with the reason."""
+    before, repeats, by_runner = entry["before"], bool(entry.get("benchmark")), entry.get("metric") == "runner"
+    if not repeats and not before.get("work"):
+        return "inconclusive", None, None, ("the baseline of an older version does not say what work its runs did or how many failed: "
+                                            "record it again, or compare the same commits with benchmark.py")
+    # why: a step the change removed is judged by its job, and a job it split by the wall time
+    levels = [x for x in (("runner",) if by_runner else LEVELS) if before.get(x)]
+    level = next((x for x in levels if after.get(x)), levels[0])
+    b, a = before[level], after.get(level) or {"n": 0}
+    why = benchmark.not_comparable(before["side"], after["side"], entry["job"] if by_runner else None) if repeats else None
+    if not repeats and after["failed"] - before["failed"] > FAILED_SHIFT:
+        why = f"{entry['job'] or 'the run'} failed in {before['failed']:.0%} of the runs before and {after['failed']:.0%} after"
+    elif not repeats and by_runner:
+        why = ("the usual runs do not show whether the change or their own work made them skip; compare the same commits with benchmark.py, or "
+               "write what you found with ledger.py note" + (f". {change_text(before, after, level)}" if a["n"] else ""))
+    elif not why and min(b["n"], a["n"]) < min_runs:
+        why = f"too few runs that did the same work: {b['n']} before and {a['n']} after, need {min_runs}"
+    if why:
+        return "inconclusive", level, None, why
+    value = "target" if by_runner else "median"
+    saved = b[value] - a[value]
+    # why: repeats of one commit differ by chance alone, so a difference they reach by themselves is no effect
+    threshold = max(REL_THRESHOLD * b[value], ABS_THRESHOLD, *([b["spread"], a["spread"]] if repeats else []))
+    return "confirmed" if saved >= threshold else "regressed" if -saved >= threshold else "no-effect", level, saved, None
 
 
 def change_text(before, after, level):
@@ -300,7 +231,7 @@ def cmd_record(a, api, entries):
             return 2
     else:
         runs = fetch_runs(api, repo, forge, a.workflow, a.branch, a.event, a.load)
-    before = measure(runs, a.workflow, a.job, a.step)
+    before = measure(runs, a.workflow, a.job, a.step, repeats=bool(case))
     target = "step" if a.step else "job" if a.job else "wall"
     if not before[target] or a.metric == "runner" and not before["runner"]:
         print(f"no {target} measured for {a.workflow} / {a.job or '-'} / {a.step or '-'}: check the names with timings.py", file=sys.stderr)
@@ -318,6 +249,8 @@ def cmd_record(a, api, entries):
     print(f"#{entry['id']} {a.rule} {a.workflow} / {a.job or '-'} / {a.step or '-'}: baseline {target} median "
           f"{timings.fmt(b['median'])} p90 {timings.fmt(b['p90'])} over {b['n']} runs"
           + (f", {timings.fmt(before['runner']['run'])} of runner time per run" if before["runner"] else ""))
+    if b["n"] < entry["min_runs"] and a.metric == "time":
+        print(f"a verdict needs {entry['min_runs']} runs that did the same work: record from more runs, or compare the same commits")
     return 0
 
 
@@ -340,7 +273,7 @@ def cmd_link(a, api, entries):
 
 
 def give_verdict(e, runs, min_runs):
-    after = measure(runs, e["workflow"], e["job"], e["step"])
+    after = measure(runs, e["workflow"], e["job"], e["step"], e["before"].get("work"), bool(e.get("benchmark")))
     status, level, saved, why = judge(e, after, min_runs or e.get("min_runs") or DEFAULT_MIN_RUNS)
     e.update({"status": status, "level": level, "saved": saved, "why": why, "after": after, "verified": iso(time.time())})
     print(f"#{e['id']} {e['rule']} {e['workflow']} / {e['job'] or '-'} / {e['step'] or '-'}: {status}: "
@@ -414,8 +347,8 @@ def cmd_list(a, api, entries):
 
 def cmd_retract(a, api, entries):
     e = find(entries, a.id)
-    if e["status"] not in VERDICTS:
-        print(f"#{e['id']} has no verdict to take back: {e['status']}", file=sys.stderr)
+    if e["status"] == "retracted":
+        print(f"#{e['id']} was taken back before", file=sys.stderr)
         return 2
     e["retracted"] = {"verdict": e["status"], "because": a.because, "at": iso(time.time())}
     e["status"] = "retracted"

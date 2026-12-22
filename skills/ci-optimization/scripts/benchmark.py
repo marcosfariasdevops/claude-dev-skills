@@ -18,6 +18,7 @@ request: its diff against the base is empty by then, so every job can skip and t
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -70,10 +71,41 @@ def cache_use(run):
 
 
 def cache_state(run):
-    if not any("cache" in j for j in run["jobs"]):
+    if any(timings.worked(j) and "cache" not in j for j in run["jobs"]):
         return "unknown"
     hit, miss = cache_use(run)
     return "none" if not hit + miss else "warm" if not miss else "cold" if not hit else f"{hit} of {hit + miss} found"
+
+
+def steps_run(job, skipped=False):
+    """The names of the job's steps that ran, or that were skipped, without the versions of actions."""
+    return [re.sub(r"@\S+", "", s["name"]) for s in job["steps"] if (s["conclusion"] == "skipped") == skipped and not s["name"].startswith("Post ")]
+
+
+def side(runs):
+    """What tells whether the repeats before and after a change compare: their caches, and what ran and what was skipped, as
+    [job, step], with step None for the job itself."""
+    ran, skipped = set(), set()
+    for j in (j for r in runs for j in r["jobs"]):
+        name = timings.family(j["name"])
+        (skipped if j["conclusion"] == "skipped" else ran).add((name, ""))
+        ran |= {(name, s) for s in steps_run(j)}
+        skipped |= {(name, s) for s in steps_run(j, skipped=True)}
+    return {"caches": sorted({cache_state(r) for r in runs}), "ran": sorted(map(list, ran)), "skipped": sorted(map(list, skipped - ran))}
+
+
+def not_comparable(before, after, may_skip=None):
+    """Why two sides do not show what the change did, or None. may_skip is the job whose work the change is meant to skip."""
+    if "unknown" in before["caches"] + after["caches"]:
+        return "the logs could not all be read, so the state of the caches is not known"
+    if before["caches"] != after["caches"] or len(before["caches"]) > 1:
+        return f"caches differ: {', '.join(before['caches'])} before, {', '.join(after['caches'])} after; that can weigh more than the change"
+
+    def lost(job, step):
+        # why: a job skipped as a whole lists no steps, and a skipped call of a workflow lists none of its jobs
+        return any(step == s and job == j or not s and (job == j or job.startswith(j + " / ")) for j, s in after["skipped"])
+    jobs = sorted({job for job, step in before["ran"] if lost(job, step)} - {timings.family(may_skip) if may_skip else None})
+    return f"work that ran before is skipped after, in {', '.join(jobs)}" if jobs else None
 
 
 def did_other_work(first, again):
@@ -239,18 +271,15 @@ def cmd_compare(a):
             print(f"{name}: no result: {len(x)} usable repeats before and {len(y)} after, need 2 on each side")
             continue
         print(f"{name}: {len(x)} repeats before, {len(y)} after")
-        states = [sorted({cache_state(r) for r in side}) for side in (x, y)]
-        if states[0] != states[1] or len(states[0]) > 1:
-            print(f"  no result: caches differ: {', '.join(states[0])} before, {', '.join(states[1])} after; that can weigh more than the change")
-        ran = [{timings.family(j["name"]) for r in side for j in r["jobs"] if timings.worked(j)} for side in (x, y)]
-        if ran[0] != ran[1]:
-            print(f"  jobs that ran on one side only: {', '.join(sorted(ran[0] ^ ran[1]))}")
+        why = not_comparable(side(x), side(y))
+        if why:
+            print(f"  no result: {why}")
         for label, of in (("wall", timings.wall), ("runner time", runner_time)):
             b, c = [of(r) for r in x], [of(r) for r in y]
             saved, noise = statistics.median(b) - statistics.median(c), max(spread(b), spread(c))
             result = (f"no result: {timings.fmt(abs(saved))} of difference, and the repeats lie {timings.fmt(noise)} apart" if abs(saved) <= noise
                       else f"{timings.fmt(abs(saved))} {'less' if saved > 0 else 'more'} (repeats {timings.fmt(noise)} apart)")
-            print(f"  {label}: {timings.fmt(statistics.median(b))} -> {timings.fmt(statistics.median(c))}, {result}")
+            print(f"  {label}: {timings.fmt(statistics.median(b))} -> {timings.fmt(statistics.median(c))}" + ("" if why else f", {result}"))
     return 0
 
 

@@ -10,24 +10,19 @@ Numbers first, then rules, then a check that the change worked. The rules cover 
 ## The ledger: what the skill learned
 
 `scripts/ledger.py` is the skill's memory of its own fixes. Each proposed fix gets a baseline: the step's, the job's and the wall time's median, p90 and n, and the runner time per run. Once the fix lands, the runs after it get a verdict:
-- **confirmed**: the median dropped by at least max(10 %, 15 s) over at least `--min-runs` runs that passed;
+- **confirmed**: the median dropped by at least max(10 %, 15 s);
 - **no-effect**;
 - **regressed**;
-- **inconclusive**: too few runs yet, or runs that prove nothing; `verify` says why, and the entry stays pending.
+- **inconclusive**: the runs prove nothing, or not yet; `verify` says why, and the entry stays pending.
 
-What a verdict compares:
-- **Time**, by default: the median of what passed. The runner time per run stands beside it, since a split job can shorten the wait and cost more.
-- **Runner time per run, with skipped work as zero**, for an entry recorded with `--metric runner`. A change that skips work needs it: only the runs that had work to do are left to time, so their median goes up while the change saves whole runs.
+How a verdict is reached:
+- **Time**, by default. Only passed runs that did the same work are compared: the same event started them, the same jobs ran, and so did the same steps of the measured job (of every job for the wall time). The kind of run most common in the baseline is compared with the same kind after the change, and each side needs `--min-runs` of it. A target that fails more often after the change gets no verdict.
+- **A change that skips work** is recorded with `--metric runner`. The usual runs cannot prove it, since they do not show whether the change or their own work made them skip, so `verify` prints the runner time per run, with skipped work as zero, and stays inconclusive. A benchmark (step 7) gives the verdict, or a person writes it down with `ledger.py note`.
+- **A change that adds, removes, renames or splits jobs or steps** makes every later run another kind of work. Use a benchmark for it from the start.
 
-What makes it inconclusive:
-- the target fails more often after the change;
-- more or fewer runs skip the work, and the entry was not recorded with `--metric runner`;
-- other events started the runs, another job ran on one side only, or the other jobs' runner time differs by more than half: the runs had different work to do;
-- for a benchmark (step 7), the repeats found other caches.
+What a verdict cannot see: a script that finds nothing to do and ends early inside a step looks like the same work done faster. Where a workflow decides that way, use a benchmark.
 
-Compare the same commits (step 7) when the usual runs stay inconclusive. A change that makes several jobs skip stays so there too: read `benchmark.py compare` and give no verdict.
-
-A verdict that turns out wrong is taken back with `ledger.py retract <id> --because "<reason>"`; `stats` then leaves the entry out. This is also the way out for an entry recorded by an older version: its baseline does not say what kind of runs it holds, so a change that skips work can still come out as regressed.
+`ledger.py retract <id> --because "<reason>"` takes back a verdict that turns out wrong, or closes an entry that will get none; `stats` leaves it out. An entry recorded by an older version does not say what work its runs did, so it gets no verdict: record it again or close it.
 
 The ledger lives in the repository it measures, at `.ci-optimization/ledger.jsonl` in the top level of the checkout (`CI_OPT_LEDGER` overrides it). It is committed, so everyone who clones the repository sees which fixes were tried and what they saved:
 - commit `record` and `link` with the change's own pull request;
@@ -109,12 +104,12 @@ A ledger kept outside the repository by an older version of this skill moves ove
 6. **Record a baseline for every change that goes ahead**, with the same filters you measured it with:
 
    ```sh
-   python3 scripts/ledger.py record --rule IMG-01 --workflow release.yml --job "flatpak (x86_64, kde, ubuntu-24.04)" --step tools \
-       --change "flatpak tools in the image" --expect 900 --ref <issue> [--pr N] [--event pull_request] [--min-runs 5] [--load runs.json]
+   python3 scripts/ledger.py record --rule CACHE-01 --workflow ci.yml --job "tests (linux)" --step test \
+       --change "only the integration branch saves caches" --expect 120 --ref <issue> [--pr N] [--event pull_request] [--min-runs 5] [--load runs.json]
    python3 scripts/ledger.py link <id> --pr N            # once the pull request exists; verify reads its merge time
    ```
 
-   `--job` without the matrix variant (`flatpak`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. For a change that skips work, or that saves runner minutes and not waiting time, add `--metric runner`. Done when every change has an entry with a baseline.
+   `--job` without the matrix variant (`tests`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. For a change that skips work, add `--metric runner`. For one that adds, removes or splits jobs or steps, record a benchmark (step 7). Done when every change has an entry with a baseline.
 
 7. **Compare on the same commits** when the usual runs differ too much to judge a change, or when a verdict must not wait for them. It costs runner minutes: without `--yes` the command only says how many, so agree on that with the user first.
 
@@ -131,7 +126,9 @@ A ledger kept outside the repository by an older version of this skill moves ove
    - Choose finished, passed runs that stand for the usual work: a small change, a large one, the full gate.
    - A rerun uses the commit and the workflow file of its run. The runs of `after` therefore come from the same code with the change on top: a branch per case, with its own run.
    - Choose runs whose pull request is still open, or that a push started. The diff of a merged pull request against its base is empty, so its rerun can skip every job and still be green. The command compares each rerun with the first attempt, says "not a measurement" when work is missing, and stops repeating that run.
-   - Read the state of the caches in the table: cold against warm can weigh more than the change.
+   - Both sides need the same state of the caches in the table, and readable logs to know it; any difference is no result, since it can weigh more than the change.
+   - A change that adds or repairs a cache therefore gets no verdict from a benchmark: its caches differ by design. Read `timings.py --logs` instead, which sets each job's time with a miss against its time with every cache found, together with the time of the restore and save steps, and write what you find with `ledger.py note`.
+   - Work that ran before and is skipped after is no result either, except for the job of an entry recorded with `--metric runner`. A change that makes several jobs skip gets no verdict.
    - A difference smaller than how far the repeats lie apart is no result.
    - The command holds back while a release workflow is queued or running, and the same command goes on where it stopped.
 

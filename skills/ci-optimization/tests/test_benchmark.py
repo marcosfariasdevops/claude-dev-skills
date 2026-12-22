@@ -196,6 +196,11 @@ class Compare(Case):
         self.assertIn("no result: caches differ: warm before, cold after",
                       self.compare([500, 520, 540], [290, 300, 310], log="Cache not found for input keys: k"))
 
+    def test_after_no_result_the_numbers_stand_without_a_conclusion(self):
+        out = self.compare([900] * 3, [300] * 3, log="Cache not found for input keys: k")
+        self.assertIn("wall: 15m00s -> 5m00s\n", out)
+        self.assertNotIn("less", out)
+
 
 class Caches(Case):
     def reran(self, **kw):
@@ -241,8 +246,48 @@ class Ledger(Case):
         self.assertIn("no-effect", self.judge([400, 520, 640], [430, 440, 450]))
 
     def test_other_caches_are_no_proof(self):
-        self.assertIn("inconclusive: caches found: 100% before, 0% after",
+        self.assertIn("inconclusive: caches differ: warm before, cold after",
                       self.judge([900, 900, 900], [300, 300, 300], log="Cache not found for input keys: k"))
+
+    def test_one_cache_in_ten_is_a_difference_for_both_commands(self):
+        found, missed = "Cache restored from key: k", "Cache not found for input keys: big"
+        self.rerun(FakeForge([{"tests": s} for s in (900, 901, 901, 901)], log="\n2026-01-01T00:00:00.0Z ".join([found] * 9 + [missed])), name="b.json")
+        self.rerun(FakeForge([{"tests": s} for s in (300, 301, 301, 301)], log="\n2026-01-01T00:00:00.0Z ".join([found] * 10)), name="a.json")
+        self.record()
+        said = "caches differ: 9 of 10 found before, warm after"
+        self.assertIn("inconclusive: " + said, self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1])
+        self.assertIn("no result: " + said, self.main("compare", self.path("b.json"), self.path("a.json"))[1])
+
+    def test_logs_that_cannot_be_read_are_not_equal(self):
+        for name, took in (("b.json", 900), ("a.json", 300)):
+            forge = FakeForge([took] * 4)
+            answer = forge.text
+
+            def text(argv, answer=answer):
+                if argv[-1].endswith("/logs"):
+                    raise subprocess.CalledProcessError(1, argv)
+                return answer(argv)
+            forge.text = text
+            self.rerun(forge, name=name)
+        self.record()
+        self.assertIn("inconclusive: the logs could not all be read", self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1])
+        self.assertIn("no result: the logs could not all be read", self.main("compare", self.path("b.json"), self.path("a.json"))[1])
+
+    def skip_fix(self, after, *more):
+        self.rerun(FakeForge([600] * 4), name="b.json")
+        self.rerun(FakeForge([after] * 4), name="a.json")
+        self.ledger("record", "--rule", "WF-03", "--workflow", "ci.yml", *more, "--benchmark", self.path("b.json"))
+        return self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1]
+
+    def test_a_benchmark_confirms_a_skip_of_the_named_job_alone(self):
+        self.assertIn("confirmed: 10m00s -> 0s of runner time per run", self.skip_fix({"checks": 10, "tests": None}, "--job", "tests", "--metric", "runner"))
+        ledger.save([])
+        os.remove(self.path("a.json"))
+        self.assertIn("inconclusive: work that ran before is skipped after, in checks",
+                      self.skip_fix({"checks": None, "tests": 5}, "--job", "tests", "--metric", "runner"))
+
+    def test_a_split_is_judged_by_the_wall_time(self):
+        self.assertIn("confirmed: wall median 10m00s -> 5m00s", self.skip_fix({"checks": 10, "unit": 300, "screens": 300}))
 
     def test_runs_that_skip_the_work_are_no_proof(self):
         self.rerun(FakeForge([600] * 4), name="b.json")

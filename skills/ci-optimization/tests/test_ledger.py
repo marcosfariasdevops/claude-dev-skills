@@ -140,11 +140,9 @@ class LedgerTest(LedgerCase):
             code, _ = self.main("verify", "--repo", "o/r", "--forge", "github", "--load", self.runs_file(self.after(30)), api=api)
         self.assertEqual((code, [e["status"] for e in ledger.load()]), (75, ["confirmed", "pending"]))
 
-    def test_a_removed_step_is_judged_by_its_job(self):
+    def test_a_removed_step_is_other_work(self):
         self.record(self.before())
-        self.verify(self.after(0, with_tools=False))
-        e = ledger.load()[0]
-        self.assertEqual((e["status"], e["level"]), ("confirmed", "job"))
+        self.assertIn("5 before and 0 after", self.verify(self.after(0, with_tools=False))[1])
 
     def test_link_landed_without_a_pr(self):
         self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-01", "--workflow", "ci.yml", "--change", "c",
@@ -196,43 +194,35 @@ class KindOfRuns(LedgerCase):
         _, out = self.verify([gate(100 + i, LANDED + DAY * (i + 1), **r) for i, r in enumerate(after)])
         return ledger.load()[-1], out
 
-    def test_a_skip_is_judged_by_runner_time_with_skips_as_zero(self):
+    def test_the_usual_runs_never_prove_a_skip_but_show_its_numbers(self):
         # why: the median of the runs that still do the work goes up, from 100 to 400, while a run costs less
         runs = [{"seconds": 100}] * 3 + [{"seconds": 400}] * 2, [{"seconds": None}] * 4 + [{"seconds": 400}]
-        self.assertIn("inconclusive: 1 passed runs after the change, need 5; 0% of the runs before and 80% after skip the work", self.judge(*runs)[1])
+        self.assertIn("inconclusive: too few runs that did the same work: 5 before and 1 after, need 5", self.judge(*runs)[1])
         ledger.save([])
         e, out = self.judge(*runs, "--metric", "runner")
-        self.assertEqual((e["status"], e["level"], e["saved"]), ("confirmed", "runner", 140))
+        self.assertEqual((e["status"], e["saved"]), ("inconclusive", None))
         self.assertIn("3m40s -> 1m20s of runner time per run, skipped work as zero (5 runs after)", out)
+        self.assertIn("ledger.py note", out)
 
     def test_a_job_skipped_as_a_whole_counts_as_zero(self):
         after = [gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)]
         for r in after:
             r["jobs"][0].update(conclusion="skipped", steps=[])
-        self.assertEqual(ledger.measure(after, "ci.yml", "build", "work")["kind"]["skipped"], 1)
+        self.assertEqual(ledger.measure(after, "ci.yml", "build", "work")["runner"]["target"], 0)
         self.assertEqual(ledger.measure(after, "ci.yml", "build")["runner"]["target"], 0)
 
-    def test_other_work_makes_it_inconclusive_and_says_why(self):
-        e, out = self.judge([{"seconds": 12, "other": 60}] * 5, [{"seconds": 115, "other": 900}] * 5)
-        self.assertEqual((e["status"], e["saved"]), ("inconclusive", None))
-        self.assertIn("the other jobs took 1m00s of runner time per run before and 15m00s after", out)
-
     def test_other_events_make_it_inconclusive(self):
-        e, out = self.judge([{"seconds": 100}] * 5, [{"seconds": 20, "event": "push"}] * 5)
-        self.assertEqual(e["status"], "inconclusive")
-        self.assertIn("pull_request started 100% of the runs before and 0% after", out)
+        _, out = self.judge([{"seconds": 100}] * 5, [{"seconds": 20, "event": "push"}] * 5)
+        self.assertIn("too few runs that did the same work: 5 before and 0 after", out)
 
-    def test_an_old_baseline_without_runner_time_cannot_judge_a_skip(self):
-        self.judge([{"seconds": 100}] * 5, [])
+    def test_an_old_baseline_judges_nothing(self):
+        # why: its runs did unknown work, and the failures before are unknown too
+        self.judge([{"seconds": 600}] * 5, [])
         entries = ledger.load()
-        del entries[0]["before"]["runner"], entries[0]["before"]["kind"]
+        entries[0]["before"] = {k: {"median": 600, "p90": 600, "n": 5} for k in ("step", "job", "wall")}
         ledger.save(entries)
-        _, out = self.verify([gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)])
-        self.assertIn("100% of the runs after skip the work, and this baseline does not say", out)
-
-    def test_runner_time_can_be_the_metric(self):
-        e, _ = self.judge([{"seconds": 400}] * 5, [{"seconds": 100}] * 5, "--metric", "runner", step=False)
-        self.assertEqual((e["status"], e["level"], e["saved"]), ("confirmed", "runner", 300))
+        after = [gate(100 + i, LANDED + DAY * (i + 1), 300, conclusion="success" if i < 5 else "failure") for i in range(10)]
+        self.assertIn("inconclusive: the baseline of an older version does not say", self.verify(after)[1])
 
     def test_a_time_verdict_shows_the_runner_time_too(self):
         _, out = self.judge([{"seconds": 400}] * 5, [{"seconds": 100}] * 5)
@@ -240,7 +230,7 @@ class KindOfRuns(LedgerCase):
 
     def test_no_runs_after_the_change_says_so(self):
         _, out = self.judge([{"seconds": 400}] * 5, [])
-        self.assertIn("inconclusive: 0 passed runs after the change, need 5", out)
+        self.assertIn("5 before and 0 after, need 5", out)
 
     def test_a_rerun_does_not_count_toward_runner_time(self):
         runs = [gate(1, 0, 100), dict(gate(2, 0, None), attempts=2)]
@@ -268,38 +258,66 @@ def plain(rid, created, jobs, conclusion="success"):
 class Proof(LedgerCase):
     """Runs that got cheaper for another reason than the change confirm nothing."""
 
-    def judge(self, before, after, *more, conclusion="success", job="tests", n=5):
+    def judge(self, before, after, *more, conclusion="success", job="tests"):
+        def some(runs):
+            return runs if isinstance(runs, list) else [runs] * 5
         self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", *(["--job", job] if job else []),
-                  "--change", "c", "--pr", "7", *more, "--load", self.runs_file([plain(i, LANDED - DAY * (i + 1), before) for i in range(5)]))
-        return self.verify([plain(100 + i, LANDED + DAY * (i + 1), after, conclusion) for i in range(n)])[1]
+                  "--change", "c", "--pr", "7", *more, "--load", self.runs_file([plain(i, LANDED - DAY * (i + 1), r) for i, r in enumerate(some(before))]))
+        return self.verify([plain(100 + i, LANDED + DAY * (i + 1), r, conclusion) for i, r in enumerate(some(after))])[1]
+
+    def assert_too_few(self, out, before, after):
+        self.assertIn(f"inconclusive: too few runs that did the same work: {before} before and {after} after, need 5", out)
+
+    def test_another_mix_of_the_same_runs(self):
+        full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}
+        for job in (None, "lint"):
+            self.assert_too_few(self.judge([full] * 3 + [docs] * 2, [full] * 2 + [docs] * 3, job=job), 3, 2)
+            self.assertIn("no-effect", self.judge([full] * 5, [full] * 5 + [docs] * 5, job=job))
+            self.assertIn("no-effect", self.judge([full] * 5 + [docs] * 4, [full] * 5 + [docs] * 9, job=job))
+            self.assertNotIn("confirmed", self.judge([full] * 3 + [docs] * 2, [full] * 2 + [docs] * 3, "--metric", "runner", job=job))
+
+    def test_jobs_that_skip_their_steps_inside(self):
+        def mix(rid, created, long, short):
+            runs = []
+            for i in range(long + short):
+                r = plain(rid + i, created + DAY * i, {"compile": 900 if i < long else 10, "tests": 600 if i < long else 10})
+                for j in r["jobs"]:
+                    j["steps"] = [{"name": n, "started": j["started"], "completed": j["completed"], "conclusion": c}
+                                  for n, c in (("changes", "success"), ("gradle", "success" if i < long else "skipped"))]
+                runs.append(r)
+            return runs
+        self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--job", "tests", "--change", "c", "--pr", "7",
+                  "--load", self.runs_file(mix(0, LANDED - 9 * DAY, 3, 2)))
+        self.assert_too_few(self.verify(mix(100, LANDED + DAY, 2, 3))[1], 3, 2)
+
+    def test_one_run_in_five_that_skips_is_no_saving(self):
+        full = {"tests": 600, "build": 900}
+        self.assertIn("inconclusive: the usual runs do not show", self.judge(full, [full] * 4 + [{"tests": None, "build": None}], "--metric", "runner"))
 
     def test_runs_that_skip_for_their_own_reasons(self):
-        for more in ((), ("--metric", "runner")):
-            self.assertIn("inconclusive", self.judge({"tests": 600}, {"tests": None}, *more))
+        self.assert_too_few(self.judge({"tests": 600}, {"tests": None}), 5, 0)
+        self.assertNotIn("confirmed", self.judge({"tests": 600}, {"tests": None}, "--metric", "runner"))
 
-    def test_a_matrix_skipped_as_a_whole(self):
-        for job in ("tests", None):
-            out = self.judge({"tests": 600, "build (a)": 900, "build (b)": 900}, {"tests": None, "build": None}, "--metric", "runner", job=job)
-            self.assertIn("the job build ran in 100% of the runs before and 0% after", out)
+    def test_a_job_or_a_variant_only_one_side_has(self):
+        self.assert_too_few(self.judge({"tests": 600, "lint": 90}, {"tests": 300}), 5, 0)
+        self.assert_too_few(self.judge({"tests (a)": 600, "tests (b)": 900}, {"tests (a)": 600}, job=None), 5, 0)
 
-    def test_a_job_group_only_one_side_has(self):
-        self.assertIn("the job lint ran in 100%", self.judge({"tests": 600, "lint": 90}, {"tests": 300}))
-
-    def test_a_split_is_judged_by_the_wall_time(self):
-        self.assertIn("confirmed: wall median 10m00s -> 5m00s", self.judge({"tests": 600}, {"unit": 300, "ui": 300}, job=None))
+    def test_the_same_work_done_faster(self):
+        full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}
+        self.assertIn("confirmed: job median 15m00s -> 5m00s", self.judge([full] * 5 + [docs] * 3, [dict(full, tests=300)] * 5 + [docs] * 9))
 
     def test_a_change_that_breaks_the_job(self):
         for more in ((), ("--metric", "runner")):
             out = self.judge({"tests": 600}, {"tests": (30, "failure")}, *more, conclusion="failure")
-            self.assertIn("inconclusive: 0 passed runs after the change, need 5; tests failed in 0% of the runs before and 100% after", out)
+            self.assertIn("inconclusive: tests failed in 0% of the runs before and 100% after", out)
 
     def test_cancelled_jobs(self):
-        self.assertIn("inconclusive: 0 passed runs", self.judge({"tests": 600}, {"tests": (60, "cancelled")}, conclusion="cancelled"))
-        self.assertIn("inconclusive: 0 passed runs", self.judge({"tests": 600}, {"tests": (60, "cancelled")}, conclusion="failure"))
+        for conclusion in ("cancelled", "failure"):
+            self.assert_too_few(self.judge({"tests": 600}, {"tests": (60, "cancelled")}, conclusion=conclusion), 5, 0)
 
     def test_a_matrix_counts_as_one_run(self):
         five = {f"tests ({x})": 600 for x in "abcde"}
-        self.assertIn("inconclusive: 1 passed runs after", self.judge(five, {k: 300 for k in five}, n=1))
+        self.assert_too_few(self.judge(five, [{k: 300 for k in five}]), 5, 1)
 
 
 class LedgerPathTest(unittest.TestCase):
