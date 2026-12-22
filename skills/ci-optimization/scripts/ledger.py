@@ -2,9 +2,10 @@
 """The skill's memory of its own fixes: a baseline when a fix is proposed, a verdict once it has landed.
 
   ledger.py record --rule IMG-01 --workflow release.yml [--job JOB] [--step STEP] --change TEXT [--expect SECONDS]
-                   [--metric time|runner] [--pr N] [--ref TEXT] [--event E] [--branch B] [--min-runs 5] [--load runs.json]
+                   [--metric time|runner] [--pr N] [--ref TEXT] [--event E] [--branch B] [--min-runs 5]
+                   [--load runs.json | --benchmark FILE [--case NAME]]
   ledger.py link ID (--pr N | --landed ISO-TIME)    the change's pull request, or when it landed
-  ledger.py verify [--min-runs N] [--load runs.json]  verdicts for this repository's pending entries
+  ledger.py verify [--min-runs N] [--load runs.json | --benchmark FILE]  verdicts for this repository's pending entries
   ledger.py note ID TEXT                              a lesson learned from the entry
   ledger.py retract ID --because TEXT                 takes a verdict back; stats leaves the entry out
   ledger.py list [--all]                              this repository's entries (--all: every repository)
@@ -28,6 +29,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import benchmark
 import timings
 
 # why: CI times are noisy (runner variance, cold caches); a change counts only when it moves the median past this
@@ -35,6 +37,7 @@ VERDICTS = ("confirmed", "no-effect", "regressed")
 REL_THRESHOLD = 0.10
 ABS_THRESHOLD = 15
 DEFAULT_MIN_RUNS = 5
+BENCHMARK_MIN_RUNS = 3
 FETCH_LIMIT = 50
 LEVELS = ("step", "job", "wall")
 # why: past these, the runs before and after did different work, and their times say nothing about the change
@@ -79,7 +82,7 @@ def iso(epoch):
 def stat(values):
     if not values:
         return None
-    return {"median": timings.pct(values, .5), "p90": timings.pct(values, .9), "n": len(values)}
+    return {"median": timings.pct(values, .5), "p90": timings.pct(values, .9), "n": len(values), "spread": max(values) - min(values)}
 
 
 def of_job(j, job, exact):
@@ -121,7 +124,9 @@ def runner_time(runs, job=None, step=None):
         for j in r["jobs"]:
             if job and not of_job(j, job, exact):
                 rest[j["name"]] = rest.get(j["name"], 0) + timings.worked(j) / n
-    out = {"n": n, "run": round(sum(timings.worked(j) for r in runs for j in r["jobs"]) / n, 1),
+    whole = [sum(timings.worked(j) for j in r["jobs"]) for r in runs]
+    judged_by = [s for s, _ in targets] if job else whole
+    out = {"n": n, "run": round(sum(whole) / n, 1), "spread": max(judged_by) - min(judged_by),
            "events": {k: round(v, 3) for k, v in events.items()}}
     if job:
         out.update({"target": round(sum(s for s, _ in targets) / n, 1), "skipped": round(sum(not ran for _, ran in targets) / n, 3),
@@ -188,23 +193,29 @@ def merged_at(api, repo, forge, pr):
     return timings.ts(data.get("merged_at"))
 
 
-def judged(before, after):
+def judged(before, after, noise=0):
     saved = before - after
-    threshold = max(REL_THRESHOLD * before, ABS_THRESHOLD)
+    threshold = max(REL_THRESHOLD * before, ABS_THRESHOLD, noise)
     return ("confirmed" if saved >= threshold else "regressed" if -saved >= threshold else "no-effect"), saved
 
 
-def runner_verdict(before, after, min_runs):
+def spread_of(before, after, repeats):
+    """How far the repeats of one commit lie apart; runs of different commits differ for other reasons."""
+    return max(before.get("spread", 0), after.get("spread", 0)) if repeats else 0
+
+
+def runner_verdict(before, after, min_runs, repeats=False):
     """verdict() on the runner time per run with skipped work as zero: the target's, or the whole run's without a job."""
     b, a = before.get("runner"), after.get("runner")
     if not a or a["n"] < min_runs or not b:
         return "inconclusive", "runner", None
-    status, saved = judged(b.get("target", b["run"]), a.get("target", a["run"]))
+    status, saved = judged(b.get("target", b["run"]), a.get("target", a["run"]), spread_of(b, a, repeats))
     return status, "runner", saved
 
 
-def verdict(before, after, min_runs):
-    """(status, level, saved seconds) from the first level both sides measured; inconclusive below min_runs."""
+def verdict(before, after, min_runs, repeats=False):
+    """(status, level, saved seconds) from the first level both sides measured; inconclusive below min_runs. With repeats,
+    a difference smaller than how far the repeats lie apart is no effect."""
     for level in LEVELS:
         b, a = before.get(level), after.get(level)
         if not b:
@@ -214,7 +225,7 @@ def verdict(before, after, min_runs):
             continue
         if a["n"] < min_runs:
             return "inconclusive", level, None
-        status, saved = judged(b["median"], a["median"])
+        status, saved = judged(b["median"], a["median"], spread_of(b, a, repeats))
         return status, level, saved
     return "inconclusive", None, None
 
@@ -231,11 +242,12 @@ def judge(entry, after, min_runs):
         return "inconclusive", "runner", None, (f"{skipped:.0%} of the runs after skip it, and this baseline has no runner time to set "
                                                 "that against")
     by_runner = skips or entry.get("metric") == "runner"
-    status, level, saved = (runner_verdict if by_runner else verdict)(before, after, min_runs)
+    status, level, saved = (runner_verdict if by_runner else verdict)(before, after, min_runs, bool(entry.get("benchmark")))
     if status == "inconclusive":
         n = (a["n"] if a else 0) if by_runner else (after[level]["n"] if level and after.get(level) else 0)
         return status, level, None, f"{n} runs after the change, need {min_runs}"
-    why = not_comparable(before, after, entry["job"])
+    # why: the repeats of a benchmark ran the same code on both sides
+    why = None if entry.get("benchmark") else not_comparable(before, after, entry["job"])
     if why:
         return "inconclusive", level, None, why
     return status, level, saved, None
@@ -260,7 +272,14 @@ def change_text(before, after, level):
 
 def cmd_record(a, api, entries):
     repo, forge = resolve(a)
-    runs = fetch_runs(api, repo, forge, a.workflow, a.branch, a.event, a.load)
+    case = None
+    if a.benchmark:
+        case, runs = benchmark.usable_runs(a.benchmark, a.case)
+        if not runs:
+            print(f"{a.benchmark}: {case} has no repeat that measured something", file=sys.stderr)
+            return 2
+    else:
+        runs = fetch_runs(api, repo, forge, a.workflow, a.branch, a.event, a.load)
     before = measure(runs, a.workflow, a.job, a.step)
     target = "step" if a.step else "job" if a.job else "wall"
     if not before[target] or a.metric == "runner" and not before["runner"]:
@@ -269,7 +288,8 @@ def cmd_record(a, api, entries):
     entry = {
         "id": max((e["id"] for e in entries), default=0) + 1, "repo": repo, "forge": forge, "rule": a.rule,
         "workflow": a.workflow, "job": a.job, "step": a.step, "event": a.event, "branch": a.branch, "change": a.change,
-        "metric": a.metric, "expect": a.expect, "pr": a.pr, "ref": a.ref, "min_runs": a.min_runs, "recorded": iso(time.time()),
+        "metric": a.metric, "expect": a.expect, "pr": a.pr, "ref": a.ref, "min_runs": a.min_runs or (BENCHMARK_MIN_RUNS if case else DEFAULT_MIN_RUNS),
+        "benchmark": case, "recorded": iso(time.time()),
         "before": before, "status": "pending", "landed": None, "after": None, "level": None, "saved": None, "notes": [],
     }
     entries.append(entry)
@@ -299,14 +319,32 @@ def cmd_link(a, api, entries):
     return 0
 
 
+def give_verdict(e, runs, min_runs):
+    after = measure(runs, e["workflow"], e["job"], e["step"])
+    status, level, saved, why = judge(e, after, min_runs or e.get("min_runs") or DEFAULT_MIN_RUNS)
+    e.update({"status": status, "level": level, "saved": saved, "why": why, "after": after, "verified": iso(time.time())})
+    print(f"#{e['id']} {e['rule']} {e['workflow']} / {e['job'] or '-'} / {e['step'] or '-'}: {status}: "
+          f"{why or change_text(e['before'], after, level)}")
+
+
 def cmd_verify(a, api, entries):
     repo, forge = resolve(a)
     pending = [e for e in entries if e["repo"] == repo and e["status"] in ("pending", "inconclusive")]
+    if a.benchmark:
+        cases = {name for name in benchmark.load(a.benchmark)["cases"]}
+        pending = [e for e in pending if e.get("benchmark") in cases]
     if not pending:
         print(f"nothing pending for {repo}")
         return 0
     cache = {}
     for e in pending:
+        if a.benchmark:
+            # why: the repeats carry the change whether or not it has landed
+            give_verdict(e, benchmark.usable_runs(a.benchmark, e["benchmark"])[1], a.min_runs)
+            continue
+        if e.get("benchmark"):
+            print(f"#{e['id']} {e['rule']}: its baseline is the benchmark case {e['benchmark']}: ledger.py verify --benchmark FILE")
+            continue
         landed = timings.ts(e["landed"]) if e["landed"] else None
         if landed is None and e["pr"]:
             landed = merged_at(api, repo, forge, e["pr"])
@@ -319,11 +357,7 @@ def cmd_verify(a, api, entries):
         if key not in cache:
             cache[key] = fetch_runs(api, repo, forge, *key, a.load)
         after_runs = [r for r in cache[key] if (r.get("created") or 0) >= landed]
-        after = measure(after_runs, e["workflow"], e["job"], e["step"])
-        status, level, saved, why = judge(e, after, a.min_runs or e.get("min_runs") or DEFAULT_MIN_RUNS)
-        e.update({"status": status, "level": level, "saved": saved, "why": why, "after": after, "verified": iso(time.time())})
-        print(f"#{e['id']} {e['rule']} {e['workflow']} / {e['job'] or '-'} / {e['step'] or '-'}: {status}: "
-              f"{why or change_text(e['before'], after, level)}")
+        give_verdict(e, after_runs, a.min_runs)
     save(entries)
     return 0
 
@@ -441,8 +475,10 @@ def main(argv=None, api=timings.api_runner):
     r.add_argument("--ref", help="the issue or anything else that carries the change")
     r.add_argument("--event")
     r.add_argument("--branch")
-    r.add_argument("--min-runs", type=int, default=DEFAULT_MIN_RUNS)
+    r.add_argument("--min-runs", type=int, help=f"runs a verdict needs: {DEFAULT_MIN_RUNS}, or {BENCHMARK_MIN_RUNS} repeats with --benchmark")
     r.add_argument("--load")
+    r.add_argument("--benchmark", help="a file of benchmark.py: its usable repeats are the baseline")
+    r.add_argument("--case", help="which case of that file, when it has several")
     k = sub.add_parser("link")
     k.add_argument("id", type=int)
     k.add_argument("--pr", type=int)
@@ -450,6 +486,7 @@ def main(argv=None, api=timings.api_runner):
     v = common(sub.add_parser("verify"))
     v.add_argument("--min-runs", type=int)
     v.add_argument("--load")
+    v.add_argument("--benchmark", help="judge the entries recorded with --benchmark by the repeats in this file")
     n = sub.add_parser("note")
     n.add_argument("id", type=int)
     n.add_argument("text")
