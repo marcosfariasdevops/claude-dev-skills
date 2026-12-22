@@ -50,8 +50,8 @@ class FakeForge:
             return {"jobs": self.jobs(number)} if "/jobs" in path else self.run(number)
         if path == "actions/runs/7":
             return self.run(self.done)
-        if path.startswith("commits/"):
-            return [{"number": 42, "state": "closed" if self.merged else "open", "merged_at": self.merged, "head": {"ref": "x"}}]
+        if path.startswith("pulls?state=all&head=o:x&"):
+            return [{"number": 42, "state": "closed" if self.merged else "open", "merged_at": self.merged, "head": {"sha": "abc"}}]
         if path.startswith("actions/caches"):
             return {"actions_caches": self.caches}
         if "status=queued" in path and self.busy:

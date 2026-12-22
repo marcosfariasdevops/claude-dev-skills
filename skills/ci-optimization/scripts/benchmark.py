@@ -111,10 +111,11 @@ class Forge:
         """The number and state of the pull request a run belongs to, or (None, None)."""
         if r.get("event") not in ("pull_request", "pull_request_target"):
             return None, None
-        for p in self.get(f"commits/{r['head_sha']}/pulls"):
-            if p["head"]["ref"] == r["head_branch"]:
-                return p["number"], "merged" if p.get("merged_at") else p["state"]
-        return None, None
+        owner = ((r.get("head_repository") or {}).get("owner") or {}).get("login") or self.repo.split("/")[0]
+        found = self.get(f"pulls?state=all&head={owner}:{r['head_branch']}&per_page=100")
+        # why: a branch can have had several; without one still at this commit, the newest comes first
+        p = next((p for p in found if p["head"]["sha"] == r["head_sha"]), found[0] if found else None)
+        return (p["number"], "merged" if p.get("merged_at") else p["state"]) if p else (None, None)
 
     def wait_for_quiet(self, pattern):
         """Holds back while a release waits for runners or uses them."""
