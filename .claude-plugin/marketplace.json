@@ -97,7 +97,7 @@
     },
     {
       "name": "ci-optimization",
-      "description": "Measure where CI spends its time (GitHub Actions, Forgejo) and rank what to change: workflow graph, caches, CI images, Rust, Gradle/Kotlin, releases.",
+      "description": "Measure where CI spends its time (GitHub Actions, Forgejo) and rank what to change: workflow graph, caches, CI images, Rust, Gradle/Kotlin, releases, and how people and agents push, rerun and merge.",
       "source": "./",
       "strict": false,
       "category": "development",

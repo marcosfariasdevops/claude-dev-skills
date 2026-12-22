@@ -1,11 +1,11 @@
 ---
 name: ci-optimization
-description: Find where a repository's CI spends its time and what to change, measured from the runs it already made and ranked by the time each change saves on the critical path. A script reads the last runs (GitHub Actions through gh, Forgejo/Gitea through tea) and prints wall time, the chain of jobs that sets it, per-job and per-step medians, outlier steps, matrix variants far slower than their siblings and the steps that fail; a rule catalogue with official sources (GitHub Actions, Gradle's performance guide, Kotlin, Cargo, Docker, ccache) covers the workflow graph, caches, CI images, Rust, Gradle/Kotlin, release pipelines and code scanning. A ledger committed in the repository records a baseline for each proposed fix and, once it lands, whether it worked (confirmed, no effect, regressed), so each use starts by verifying the last one's fixes and ranks rules on what they actually saved. Use when the user asks why CI is slow, to speed up or optimise CI or a workflow, to cut runner minutes or cache usage, to review a workflow for performance, or to compare CI timings before and after a change, or to check whether a CI fix worked.
+description: Find where a repository's CI spends its time and what to change, measured from the runs it already made and ranked by the time each change saves. Scripts read the last runs (GitHub Actions, Forgejo/Gitea), print the critical chain of jobs, slow and failing steps, and keep a committed ledger that later verifies whether each fix worked. A rule catalogue with sources covers the pipeline (workflow graph, caches, CI images, Rust, Gradle/Kotlin, releases, code scanning) and its use by people and agents (batching pushes, stacked branches, preview branches, reruns, cancelled runs, review beside the gate, who merges). Use when the user asks why CI is slow, to speed up or optimise CI or a workflow, to cut runner minutes or cache usage, to review a workflow for performance, to compare CI timings before and after a change, or to check whether a CI fix worked; also when many runs are cancelled or rerun, merges keep restarting the gate, or several people or agents share one CI and need rules for pushing and merging.
 ---
 
 # ci-optimization
 
-Numbers first, then rules, then a check that the change worked. All paths below are relative to this skill's directory; run the scripts from the repository's checkout.
+Numbers first, then rules, then a check that the change worked. The rules cover two areas: **the pipeline** (how the workflows, caches, images and builds are written) and **its use** (how people and agents push, review, rerun and merge). A well-written pipeline still wastes its minutes when every merge restarts it, so check both. All paths below are relative to this skill's directory; run the scripts from the repository's checkout.
 
 ## The ledger: what the skill learned
 
@@ -52,14 +52,15 @@ A ledger kept outside the repository by an older version of this skill (`~/.clau
 
 3. **Check against the catalogue.**
 
-   | The run shows or the repo has | Read |
-   |---|---|
-   | triggers, concurrency, skipped or duplicated work, job graph, timeouts, tests | `references/workflow.md` |
-   | cache steps, cache keys, cache quota, ccache/sccache | `references/cache.md` |
-   | `Initialize containers`, `apt-get`/`dnf` in a job, a CI image, setup actions | `references/images.md` |
-   | Cargo | `references/rust.md` |
-   | Gradle, Kotlin, Kotlin/Native | `references/gradle.md` |
-   | a release workflow, a matrix, a reproducibility rebuild, CodeQL | `references/release.md` |
+   | Area | The run shows or the repo has | Read |
+   |---|---|---|
+   | Pipeline | triggers, concurrency, skipped or duplicated work, job graph, timeouts, tests | `references/workflow.md` |
+   | Pipeline | cache steps, cache keys, cache quota, ccache/sccache | `references/cache.md` |
+   | Pipeline | `Initialize containers`, `apt-get`/`dnf` in a job, a CI image, setup actions | `references/images.md` |
+   | Pipeline | Cargo | `references/rust.md` |
+   | Pipeline | Gradle, Kotlin, Kotlin/Native | `references/gradle.md` |
+   | Pipeline | a release workflow, a matrix, a reproducibility rebuild, CodeQL | `references/release.md` |
+   | Use | many cancelled runs or reruns, one failure on several branches, failures that first show after the merge, merges that wait or restart the gate | `references/usage.md` |
 
    Each rule has an ID, a level and its official source (`references/FORMAT.md`). Done when every rule that applies has a verdict: met, partly met, not met, or not applicable with the reason.
 
@@ -98,4 +99,5 @@ A ledger kept outside the repository by an older version of this skill (`~/.clau
 - A job's `Set up job`, `Initialize containers` and cache restore are real time on the critical path; a split job pays them twice (WF-06).
 - A run on a pull request that changes the CI image or the lockfile misses the caches; leave such runs out (or look at them apart) when you measure the steady state.
 - Failures look like slowness: a job that fails at minute 2 is fast but wasted. The `failing:` lines tell you which step to move earlier (WF-05) or which test is flaky.
-- Caches written by every pull request evict the integration branch's (CACHE-01); check the repository's cache usage (`gh api repos/OWNER/NAME/actions/cache/usage`) before adding a cache.
+- Caches written by every pull request evict the integration branch's (CACHE-01); check the repository's cache usage (`gh api repos/OWNER/NAME/actions/cache/usage`) and add up what the caches need (CACHE-06) before adding a cache.
+- Wall time hides waste: `timings.py` leaves cancelled runs out of it, yet they used runner minutes. Many cancelled runs on one pull request point at its use (AG-01, AG-03) or its concurrency (WF-12), not at a slow job.
