@@ -44,7 +44,7 @@ class FakeForge:
         return [job(7, number, n, START + number * 10_000, *(s if isinstance(s, tuple) else (s,))) for n, s in spec.items()]
 
     def api(self, argv):
-        path = argv[2].removeprefix("repos/o/r/")
+        path = argv[2].removeprefix("repos/o/r/").removeprefix("repos/o/other/")
         if path.startswith("actions/runs/7/attempts/"):
             number = int(path.split("/")[4].split("?")[0])
             return {"jobs": self.jobs(number)} if "/jobs" in path else self.run(number)
@@ -88,8 +88,8 @@ class Case(unittest.TestCase):
             code = benchmark.main(list(argv), forge.api, forge.text, forge.sleep)
         return code, out.getvalue()
 
-    def rerun(self, forge, *more, name="b.json", case="full"):
-        return self.main("run", self.path(name), f"{case}=7", "--repo", "o/r", *more, forge=forge)
+    def rerun(self, forge, *more, name="b.json", case="full", change="c", repo="o/r", yes=True):
+        return self.main("run", self.path(name), f"{case}=7", "--repo", repo, "--change", change, *(["--yes"] if yes else []), *more, forge=forge)
 
 
 class Run(Case):
@@ -107,7 +107,7 @@ class Run(Case):
         self.assertIn("pull request #42 is merged", out)
         self.assertIn("not a measurement: 1 of 2 jobs were skipped that ran at first: tests", out)
         self.assertIn("no measurement", out)
-        self.assertEqual(benchmark.usable_runs(self.path())[1], [])
+        self.assertEqual(benchmark.usable_runs(self.path(), "o/r")[2], [])
 
     def test_a_job_that_skips_its_work_inside_is_refused(self):
         first, again = {"t": (600, [("diff", 5), ("build", 590)])}, {"t": (100, [("diff", 5), ("build", None)])}
@@ -121,9 +121,22 @@ class Run(Case):
         self.assertIn("attempt 3 is not a measurement: it ended as failure", out)
         self.assertIn("median of 2", out)
 
+    def test_without_yes_it_only_says_the_cost(self):
+        forge = FakeForge([600, 500])
+        code, out = self.rerun(forge, yes=False)
+        self.assertEqual((code, forge.done), (0, 1))
+        self.assertIn("about 30 runner minutes to go", out)
+
+    def test_an_attempt_that_only_ran_some_jobs_again_is_not_the_first_row(self):
+        forge = FakeForge([600, 500], conclusions=[(1, "failure")])
+        forge.done, plain = 2, forge.jobs
+        forge.jobs = lambda number: [dict(j, started_at=timings.iso(START + 10_000)) if j["name"] == "checks" else j for j in plain(number)]
+        with self.assertRaises(SystemExit):
+            self.rerun(forge)
+
     def test_it_waits_for_a_release(self):
         forge = FakeForge([600, 500], busy=2)
-        _, out = self.rerun(forge, "--times", "1")
+        _, out = self.rerun(forge, "--times", "1", "--release", "Release.yml")
         self.assertEqual(forge.sleeps, 2)
         self.assertIn("waiting: release.yml", out)
 
@@ -136,7 +149,7 @@ class Run(Case):
         benchmark.save(self.path(), data)
         self.rerun(forge)
         self.assertEqual(forge.done, 4)
-        self.assertEqual(len(benchmark.usable_runs(self.path())[1]), 3)
+        self.assertEqual(len(benchmark.usable_runs(self.path(), "o/r")[2]), 3)
 
     def test_a_run_that_never_passed_is_refused(self):
         with self.assertRaises(SystemExit):
@@ -180,7 +193,7 @@ class Compare(Case):
         self.assertIn("no result: 20s of difference, and the repeats lie 1m40s apart", self.compare([500, 520, 600], [490, 500, 510]))
 
     def test_other_caches_are_named(self):
-        self.assertIn("caches differ: warm before, cold after",
+        self.assertIn("no result: caches differ: warm before, cold after",
                       self.compare([500, 520, 540], [290, 300, 310], log="Cache not found for input keys: k"))
 
 
@@ -192,17 +205,11 @@ class Caches(Case):
                         for i, t in ((1, START), (2, START + 20_100))]
         return forge
 
-    def test_only_what_the_reruns_saved_is_deleted_and_only_when_asked(self):
+    def test_it_lists_what_was_saved_while_the_reruns_ran_and_deletes_nothing(self):
         forge = self.reran()
-        self.assertIn("1 caches saved on refs/pull/42/merge", self.main("caches", self.path(), forge=forge)[1])
-        self.assertEqual(forge.deleted, [])
-        self.main("caches", self.path(), "--delete", forge=forge)
-        self.assertEqual(forge.deleted, ["repos/o/r/actions/caches/2"])
-
-    def test_a_cache_another_run_may_have_saved_stays(self):
-        forge = self.reran(event="push")
-        forge.others = [dict(forge.run(2), id=8)]
-        self.assertIn("left alone: runs 8", self.main("caches", self.path(), "--delete", forge=forge)[1])
+        out = self.main("caches", self.path(), forge=forge)[1]
+        self.assertIn("1 caches saved on refs/pull/42/merge", out)
+        self.assertIn("k2: gh cache delete 2 --repo o/r", out)
         self.assertEqual(forge.deleted, [])
 
 
@@ -218,12 +225,14 @@ class Ledger(Case):
             code = ledger.main([*argv, "--repo", "o/r", "--forge", "github"], None)
         return code, out.getvalue()
 
-    def judge(self, before, after):
+    def record(self, name="b.json", job="tests"):
+        return self.ledger("record", "--rule", "WF-04", "--workflow", "ci.yml", "--job", job, "--benchmark", self.path(name))
+
+    def judge(self, before, after, **kw):
         self.rerun(FakeForge([600, *before]), name="b.json")
-        self.rerun(FakeForge([600, *after]), name="a.json")
-        code, out = self.ledger("record", "--rule", "WF-04", "--workflow", "ci.yml", "--job", "tests", "--change", "c", "--benchmark", self.path("b.json"))
-        self.assertEqual(code, 0, out)
-        return self.ledger("verify", "--benchmark", self.path("a.json"))[1]
+        self.rerun(FakeForge([600, *after], **kw), name="a.json")
+        self.assertEqual(self.record()[0], 0)
+        return self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1]
 
     def test_a_benchmark_is_a_baseline_and_judges_it(self):
         self.assertIn("confirmed: job median 8m40s -> 5m00s", self.judge([500, 520, 540], [290, 300, 310]))
@@ -231,16 +240,41 @@ class Ledger(Case):
     def test_a_difference_inside_the_spread_is_no_effect(self):
         self.assertIn("no-effect", self.judge([400, 520, 640], [430, 440, 450]))
 
+    def test_other_caches_are_no_proof(self):
+        self.assertIn("inconclusive: caches found: 100% before, 0% after",
+                      self.judge([900, 900, 900], [300, 300, 300], log="Cache not found for input keys: k"))
+
+    def test_runs_that_skip_the_work_are_no_proof(self):
+        self.rerun(FakeForge([600] * 4), name="b.json")
+        self.rerun(FakeForge([{"checks": 10, "tests": None}] * 4), name="a.json")
+        self.record()
+        self.assertIn("inconclusive", self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1])
+
+    def test_a_file_judges_the_one_entry_of_its_change_and_repository(self):
+        self.rerun(FakeForge([600] * 4), name="b1.json", change="A")
+        self.rerun(FakeForge([900] * 4), name="b2.json", change="B")
+        self.rerun(FakeForge([300] * 4), name="a2.json", change="B")
+        self.rerun(FakeForge([300] * 4), name="far.json", change="B", repo="o/other")
+        self.record("b1.json")
+        self.record("b2.json")
+        for ident, name, said in (("1", "a2.json", "another change"), ("2", "far.json", "measures o/other")):
+            with self.assertRaisesRegex(SystemExit, said):
+                self.ledger("verify", ident, "--benchmark", self.path(name))
+        with self.assertRaisesRegex(SystemExit, "measures o/other"):
+            self.record("far.json")
+        with self.assertRaises(SystemExit):
+            self.ledger("verify", "--benchmark", self.path("a2.json"))
+        self.ledger("verify", "2", "--benchmark", self.path("a2.json"))
+        self.assertEqual([e["status"] for e in ledger.load()], ["pending", "confirmed"])
+
     def test_usual_runs_do_not_judge_a_benchmark(self):
-        self.judge([500, 520, 540], [500] * 3)
-        entries = ledger.load()
-        entries[0]["status"] = "pending"
-        ledger.save(entries)
-        self.assertIn("verify --benchmark", self.ledger("verify")[1])
+        self.rerun(FakeForge([600] * 4))
+        self.record()
+        self.assertIn("verify 1 --benchmark", self.ledger("verify")[1])
 
     def test_a_refused_benchmark_is_no_baseline(self):
         self.rerun(FakeForge([600, {"checks": 10, "tests": None}]))
-        self.assertEqual(self.ledger("record", "--rule", "WF-04", "--workflow", "ci.yml", "--change", "c", "--benchmark", self.path())[0], 2)
+        self.assertEqual(self.record()[0], 2)
 
 
 if __name__ == "__main__":

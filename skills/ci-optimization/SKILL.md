@@ -10,17 +10,24 @@ Numbers first, then rules, then a check that the change worked. The rules cover 
 ## The ledger: what the skill learned
 
 `scripts/ledger.py` is the skill's memory of its own fixes. Each proposed fix gets a baseline: the step's, the job's and the wall time's median, p90 and n, and the runner time per run. Once the fix lands, the runs after it get a verdict:
-- **confirmed**: the median dropped by at least max(10 %, 15 s) over at least `--min-runs` runs;
+- **confirmed**: the median dropped by at least max(10 %, 15 s) over at least `--min-runs` runs that passed;
 - **no-effect**;
 - **regressed**;
-- **inconclusive**: too few runs yet, or runs that cannot be compared; `verify` says which, and the entry stays pending.
+- **inconclusive**: too few runs yet, or runs that prove nothing; `verify` says why, and the entry stays pending.
 
 What a verdict compares:
-- **Time**, by default. The runner time per run stands beside it, since a split job can shorten the wait and cost more.
-- **Runner time per run, with skipped work as zero**, when more runs skip the work than before, or with `record --metric runner`. A change that skips work leaves only the runs that had work to do, so their median goes up while the change saves whole runs.
-- **Nothing**, when the other jobs' runner time differs by more than half or other events started the runs: the runs had different work to do. Compare the same commits instead (step 7).
+- **Time**, by default: the median of what passed. The runner time per run stands beside it, since a split job can shorten the wait and cost more.
+- **Runner time per run, with skipped work as zero**, for an entry recorded with `--metric runner`. A change that skips work needs it: only the runs that had work to do are left to time, so their median goes up while the change saves whole runs.
 
-A verdict that turns out wrong is taken back with `ledger.py retract <id> --because "<reason>"`; `stats` then leaves the entry out.
+What makes it inconclusive:
+- the target fails more often after the change;
+- more or fewer runs skip the work, and the entry was not recorded with `--metric runner`;
+- other events started the runs, another job ran on one side only, or the other jobs' runner time differs by more than half: the runs had different work to do;
+- for a benchmark (step 7), the repeats found other caches.
+
+Compare the same commits (step 7) when the usual runs stay inconclusive. A change that makes several jobs skip stays so there too: read `benchmark.py compare` and give no verdict.
+
+A verdict that turns out wrong is taken back with `ledger.py retract <id> --because "<reason>"`; `stats` then leaves the entry out. This is also the way out for an entry recorded by an older version: its baseline does not say what kind of runs it holds, so a change that skips work can still come out as regressed.
 
 The ledger lives in the repository it measures, at `.ci-optimization/ledger.jsonl` in the top level of the checkout (`CI_OPT_LEDGER` overrides it). It is committed, so everyone who clones the repository sees which fixes were tried and what they saved:
 - commit `record` and `link` with the change's own pull request;
@@ -107,19 +114,20 @@ A ledger kept outside the repository by an older version of this skill moves ove
    python3 scripts/ledger.py link <id> --pr N            # once the pull request exists; verify reads its merge time
    ```
 
-   `--job` without the matrix variant (`flatpak`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. For a change that skips work, or that moves runner minutes and not waiting time, add `--metric runner`. Done when every change has an entry with a baseline.
+   `--job` without the matrix variant (`flatpak`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. For a change that skips work, or that saves runner minutes and not waiting time, add `--metric runner`. Done when every change has an entry with a baseline.
 
-7. **Compare on the same commits** when the usual runs differ too much to judge a change, or when a verdict must not wait for them. It costs runner minutes (the command says how many before the first rerun), so agree on it with the user.
+7. **Compare on the same commits** when the usual runs differ too much to judge a change, or when a verdict must not wait for them. It costs runner minutes: without `--yes` the command only says how many, so agree on that with the user first.
 
    ```sh
-   python3 scripts/benchmark.py run <scratchpad>/before.json small=<run id> large=<run id> full=<run id>   # 3 reruns each, waits, prints the table
-   python3 scripts/ledger.py record --rule WF-06 --workflow ci.yml --job tests --change "<change>" --benchmark <scratchpad>/before.json --case full
-   python3 scripts/benchmark.py run <scratchpad>/after.json small=<run id> large=<run id> full=<run id>
+   python3 scripts/benchmark.py run <scratchpad>/before.json small=<run id> large=<run id> full=<run id> --change "<change>"   # the cost; add --yes for 3 reruns each and the table
+   python3 scripts/ledger.py record --rule WF-06 --workflow ci.yml --job tests --benchmark <scratchpad>/before.json --case full
+   python3 scripts/benchmark.py run <scratchpad>/after.json small=<run id> large=<run id> full=<run id> --change "<change>" --yes
    python3 scripts/benchmark.py compare <scratchpad>/before.json <scratchpad>/after.json
-   python3 scripts/ledger.py verify --benchmark <scratchpad>/after.json
-   python3 scripts/benchmark.py caches <scratchpad>/before.json [--delete]   # what the reruns saved; --delete takes it back
+   python3 scripts/ledger.py verify <id> --benchmark <scratchpad>/after.json
+   python3 scripts/benchmark.py caches <scratchpad>/before.json   # the caches saved meanwhile, with the command to delete each
    ```
 
+   - Give both files the same `--change` text. A file judges only the entry of its change and its repository.
    - Choose finished, passed runs that stand for the usual work: a small change, a large one, the full gate.
    - A rerun uses the commit and the workflow file of its run. The runs of `after` therefore come from the same code with the change on top: a branch per case, with its own run.
    - Choose runs whose pull request is still open, or that a push started. The diff of a merged pull request against its base is empty, so its rerun can skip every job and still be green. The command compares each rerun with the first attempt, says "not a measurement" when work is missing, and stops repeating that run.

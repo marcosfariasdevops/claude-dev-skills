@@ -198,16 +198,19 @@ class KindOfRuns(LedgerCase):
 
     def test_a_skip_is_judged_by_runner_time_with_skips_as_zero(self):
         # why: the median of the runs that still do the work goes up, from 100 to 400, while a run costs less
-        e, out = self.judge([{"seconds": 100}] * 3 + [{"seconds": 400}] * 2, [{"seconds": None}] * 4 + [{"seconds": 400}])
+        runs = [{"seconds": 100}] * 3 + [{"seconds": 400}] * 2, [{"seconds": None}] * 4 + [{"seconds": 400}]
+        self.assertIn("inconclusive: 1 passed runs after the change, need 5; 0% of the runs before and 80% after skip the work", self.judge(*runs)[1])
+        ledger.save([])
+        e, out = self.judge(*runs, "--metric", "runner")
         self.assertEqual((e["status"], e["level"], e["saved"]), ("confirmed", "runner", 140))
-        self.assertIn("3m40s -> 1m20s of runner time per run, skipped runs as zero (5 runs after, 80% skipped)", out)
+        self.assertIn("3m40s -> 1m20s of runner time per run, skipped work as zero (5 runs after)", out)
 
     def test_a_job_skipped_as_a_whole_counts_as_zero(self):
         after = [gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)]
         for r in after:
             r["jobs"][0].update(conclusion="skipped", steps=[])
-        self.assertEqual(ledger.runner_time(after, "build", "work")["skipped"], 1)
-        self.assertEqual(ledger.runner_time(after, "build")["target"], 0)
+        self.assertEqual(ledger.measure(after, "ci.yml", "build", "work")["kind"]["skipped"], 1)
+        self.assertEqual(ledger.measure(after, "ci.yml", "build")["runner"]["target"], 0)
 
     def test_other_work_makes_it_inconclusive_and_says_why(self):
         e, out = self.judge([{"seconds": 12, "other": 60}] * 5, [{"seconds": 115, "other": 900}] * 5)
@@ -222,10 +225,10 @@ class KindOfRuns(LedgerCase):
     def test_an_old_baseline_without_runner_time_cannot_judge_a_skip(self):
         self.judge([{"seconds": 100}] * 5, [])
         entries = ledger.load()
-        del entries[0]["before"]["runner"]
+        del entries[0]["before"]["runner"], entries[0]["before"]["kind"]
         ledger.save(entries)
         _, out = self.verify([gate(100 + i, LANDED + DAY * (i + 1), None) for i in range(5)])
-        self.assertIn("inconclusive: 100% of the runs after skip it, and this baseline has no runner time", out)
+        self.assertIn("100% of the runs after skip the work, and this baseline does not say", out)
 
     def test_runner_time_can_be_the_metric(self):
         e, _ = self.judge([{"seconds": 400}] * 5, [{"seconds": 100}] * 5, "--metric", "runner", step=False)
@@ -237,11 +240,11 @@ class KindOfRuns(LedgerCase):
 
     def test_no_runs_after_the_change_says_so(self):
         _, out = self.judge([{"seconds": 400}] * 5, [])
-        self.assertIn("inconclusive: 0 runs after the change, need 5", out)
+        self.assertIn("inconclusive: 0 passed runs after the change, need 5", out)
 
     def test_a_rerun_does_not_count_toward_runner_time(self):
         runs = [gate(1, 0, 100), dict(gate(2, 0, None), attempts=2)]
-        self.assertEqual(ledger.runner_time(runs, "build", "work")["n"], 1)
+        self.assertEqual(ledger.measure(runs, "ci.yml", "build", "work")["runner"]["n"], 1)
 
     def test_a_verdict_can_be_taken_back(self):
         self.judge([{"seconds": 100}] * 5, [{"seconds": 300}] * 5)
@@ -251,6 +254,52 @@ class KindOfRuns(LedgerCase):
         self.assertIn("nothing pending", self.verify([])[1])
         with redirect_stderr(io.StringIO()):
             self.assertEqual(self.main("retract", "1", "--because", "again")[0], 2)
+
+
+def plain(rid, created, jobs, conclusion="success"):
+    """A run from {job name: seconds or (seconds, conclusion)}; seconds None is a skipped job."""
+    out = []
+    for name, spec in jobs.items():
+        took, end = spec if isinstance(spec, tuple) else (spec, "skipped" if spec is None else "success")
+        out.append({"name": name, "started": created, "completed": created + (took or 0), "conclusion": end, "steps": []})
+    return {"id": rid, "workflow": "ci.yml", "event": "pull_request", "branch": "x", "conclusion": conclusion, "created": created, "jobs": out}
+
+
+class Proof(LedgerCase):
+    """Runs that got cheaper for another reason than the change confirm nothing."""
+
+    def judge(self, before, after, *more, conclusion="success", job="tests", n=5):
+        self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", *(["--job", job] if job else []),
+                  "--change", "c", "--pr", "7", *more, "--load", self.runs_file([plain(i, LANDED - DAY * (i + 1), before) for i in range(5)]))
+        return self.verify([plain(100 + i, LANDED + DAY * (i + 1), after, conclusion) for i in range(n)])[1]
+
+    def test_runs_that_skip_for_their_own_reasons(self):
+        for more in ((), ("--metric", "runner")):
+            self.assertIn("inconclusive", self.judge({"tests": 600}, {"tests": None}, *more))
+
+    def test_a_matrix_skipped_as_a_whole(self):
+        for job in ("tests", None):
+            out = self.judge({"tests": 600, "build (a)": 900, "build (b)": 900}, {"tests": None, "build": None}, "--metric", "runner", job=job)
+            self.assertIn("the job build ran in 100% of the runs before and 0% after", out)
+
+    def test_a_job_group_only_one_side_has(self):
+        self.assertIn("the job lint ran in 100%", self.judge({"tests": 600, "lint": 90}, {"tests": 300}))
+
+    def test_a_split_is_judged_by_the_wall_time(self):
+        self.assertIn("confirmed: wall median 10m00s -> 5m00s", self.judge({"tests": 600}, {"unit": 300, "ui": 300}, job=None))
+
+    def test_a_change_that_breaks_the_job(self):
+        for more in ((), ("--metric", "runner")):
+            out = self.judge({"tests": 600}, {"tests": (30, "failure")}, *more, conclusion="failure")
+            self.assertIn("inconclusive: 0 passed runs after the change, need 5; tests failed in 0% of the runs before and 100% after", out)
+
+    def test_cancelled_jobs(self):
+        self.assertIn("inconclusive: 0 passed runs", self.judge({"tests": 600}, {"tests": (60, "cancelled")}, conclusion="cancelled"))
+        self.assertIn("inconclusive: 0 passed runs", self.judge({"tests": 600}, {"tests": (60, "cancelled")}, conclusion="failure"))
+
+    def test_a_matrix_counts_as_one_run(self):
+        five = {f"tests ({x})": 600 for x in "abcde"}
+        self.assertIn("inconclusive: 1 passed runs after", self.judge(five, {k: 300 for k in five}, n=1))
 
 
 class LedgerPathTest(unittest.TestCase):

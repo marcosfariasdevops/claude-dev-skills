@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Compares a CI before and after a change on the same commits: runs chosen runs again and sets the repeats side by side.
 
-  benchmark.py run FILE NAME=RUN_ID... [--times 3] [--repo OWNER/NAME]   reruns each run, waits, prints the table
+  benchmark.py run FILE NAME=RUN_ID... --change TEXT [--times 3] [--repo OWNER/NAME] [--yes]
+                                                  says what the reruns cost; with --yes reruns, waits, prints the table
   benchmark.py show FILE                                                 the table again, no API calls
   benchmark.py compare BEFORE AFTER                                      medians per name, against how far repeats lie apart
-  benchmark.py caches FILE [--delete]                                    the caches the reruns saved; --delete takes them back
+  benchmark.py caches FILE                                               the caches saved while the reruns ran
 
 NAME says which usual work the run stands for (small, large, full) and pairs BEFORE with AFTER. A rerun uses the commit and
 the workflow file of its run, so AFTER needs runs of the same code with the change on top. FILE is written after every
@@ -21,6 +22,7 @@ import statistics
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 
 import timings
 
@@ -50,14 +52,16 @@ def usable(case):
     return [r["run"] for r in case["repeats"] if not r["why"]]
 
 
-def usable_runs(path, name=None):
-    """(name, runs) of one case of a FILE, for the ledger."""
-    cases = load(path)["cases"]
-    if name is None and len(cases) == 1:
-        name = next(iter(cases))
-    if name not in cases:
-        raise SystemExit(f"{path} has the cases {', '.join(cases)}: name one with --case")
-    return name, usable(cases[name])
+def usable_runs(path, repo, name=None):
+    """(change, name, runs) of one case of a FILE, for the ledger."""
+    data = load(path)
+    if data["repo"] != repo:
+        raise SystemExit(f"{path} measures {data['repo']}, not {repo}")
+    if name is None and len(data["cases"]) == 1:
+        name = next(iter(data["cases"]))
+    if name not in data["cases"]:
+        raise SystemExit(f"{path} has the cases {', '.join(data['cases'])}" + (f", not {name}" if name else ": name one with --case"))
+    return data["change"], name, usable(data["cases"][name])
 
 
 def cache_use(run):
@@ -104,6 +108,8 @@ class Forge:
         run = timings.normal_run(r, timings.github_jobs(self.api, f"repos/{self.repo}/actions/runs/{run_id}/attempts/{number}/jobs"))
         # why: the ledger leaves out runs that were run again, and this one stands for itself
         run.update(attempts=1, created=run["started"] or run["created"])
+        # why: running only the failed jobs again lists the others with the times of the attempt before
+        run["partial"] = any(j["started"] and j["started"] < run["created"] for j in run["jobs"])
         timings.read_logs(self.text, self.repo, [run])
         return run
 
@@ -112,7 +118,7 @@ class Forge:
         if r.get("event") not in ("pull_request", "pull_request_target"):
             return None, None
         owner = ((r.get("head_repository") or {}).get("owner") or {}).get("login") or self.repo.split("/")[0]
-        found = self.get(f"pulls?state=all&head={owner}:{r['head_branch']}&per_page=100")
+        found = self.get(f"pulls?state=all&head={quote(owner + ':' + r['head_branch'], safe=':')}&per_page=100")
         # why: a branch can have had several; without one still at this commit, the newest comes first
         p = next((p for p in found if p["head"]["sha"] == r["head_sha"]), found[0] if found else None)
         return (p["number"], "merged" if p.get("merged_at") else p["state"]) if p else (None, None)
@@ -121,7 +127,7 @@ class Forge:
         """Holds back while a release waits for runners or uses them."""
         while True:
             busy = [r for state in ("queued", "in_progress") for r in self.get(f"actions/runs?status={state}&per_page=100")["workflow_runs"]
-                    if r.get("event") == "release" or pattern in (r.get("path") or "").lower()]
+                    if r.get("event") == "release" or pattern.lower() in (r.get("path") or "").lower()]
             if not busy:
                 return
             print(f"waiting: {timings.workflow_name(busy[0])} (run {busy[0]['id']}) needs the runners", flush=True)
@@ -151,13 +157,13 @@ def new_case(forge, run_id):
               "first rerun will show it")
     branch = r.get("head_branch")
     ref = f"refs/pull/{pr}/merge" if pr else None if r["event"].startswith("pull_request") else f"refs/heads/{branch}"
-    return {"run": run_id, "branch": branch, "ref": ref, "first": first, "repeats": [], "started": None, "stopped": None}
+    return {"run": run_id, "ref": ref, "first": first, "repeats": [], "started": None, "stopped": None}
 
 
 def cmd_run(a, forge, repo):
-    data = load(a.file) if os.path.exists(a.file) else {"repo": repo, "cases": {}}
-    if data["repo"] != repo:
-        raise SystemExit(f"{a.file} belongs to {data['repo']}")
+    data = load(a.file) if os.path.exists(a.file) else {"repo": repo, "change": a.change, "cases": {}}
+    if (data["repo"], data["change"]) != (repo, a.change):
+        raise SystemExit(f"{a.file} measures {data['repo']}: {data['change']}")
     for name, run_id in a.runs:
         case = data["cases"].get(name)
         if case and case["run"] != run_id:
@@ -168,6 +174,9 @@ def cmd_run(a, forge, repo):
     chosen = {name: data["cases"][name] for name, _ in a.runs}
     cost = sum(runner_time(c["first"]) * max(0, a.times - len(c["repeats"])) for c in chosen.values() if not c["stopped"])
     print(f"about {cost / 60:.0f} runner minutes to go", flush=True)
+    if not a.yes:
+        print("nothing was started: give --yes to start the reruns")
+        return 0
     # why: one after another, so the repeats do not compete for runners or cancel each other in a concurrency group
     for name, case in chosen.items():
         while len(case["repeats"]) < a.times and not case["stopped"]:
@@ -215,7 +224,11 @@ def show(data):
 
 
 def cmd_compare(a):
-    before, after = load(a.before)["cases"], load(a.after)["cases"]
+    before, after = load(a.before), load(a.after)
+    if (before["repo"], before["change"]) != (after["repo"], after["change"]):
+        print(f"the files measure different things: {before['repo']}: {before['change']} against {after['repo']}: {after['change']}", file=sys.stderr)
+        return 2
+    before, after = before["cases"], after["cases"]
     names = [n for n in before if n in after]
     if not names:
         print("the files share no name", file=sys.stderr)
@@ -226,48 +239,41 @@ def cmd_compare(a):
             print(f"{name}: no result: {len(x)} usable repeats before and {len(y)} after, need 2 on each side")
             continue
         print(f"{name}: {len(x)} repeats before, {len(y)} after")
+        states = [sorted({cache_state(r) for r in side}) for side in (x, y)]
+        if states[0] != states[1] or len(states[0]) > 1:
+            print(f"  no result: caches differ: {', '.join(states[0])} before, {', '.join(states[1])} after; that can weigh more than the change")
+        ran = [{timings.family(j["name"]) for r in side for j in r["jobs"] if timings.worked(j)} for side in (x, y)]
+        if ran[0] != ran[1]:
+            print(f"  jobs that ran on one side only: {', '.join(sorted(ran[0] ^ ran[1]))}")
         for label, of in (("wall", timings.wall), ("runner time", runner_time)):
             b, c = [of(r) for r in x], [of(r) for r in y]
             saved, noise = statistics.median(b) - statistics.median(c), max(spread(b), spread(c))
             result = (f"no result: {timings.fmt(abs(saved))} of difference, and the repeats lie {timings.fmt(noise)} apart" if abs(saved) <= noise
                       else f"{timings.fmt(abs(saved))} {'less' if saved > 0 else 'more'} (repeats {timings.fmt(noise)} apart)")
             print(f"  {label}: {timings.fmt(statistics.median(b))} -> {timings.fmt(statistics.median(c))}, {result}")
-        states = [sorted({cache_state(r) for r in side}) for side in (x, y)]
-        if states[0] != states[1] or len(states[0]) > 1:
-            print(f"  caches differ: {', '.join(states[0])} before, {', '.join(states[1])} after; that can weigh more than the change")
     return 0
 
 
 def cmd_caches(a, forge, repo):
-    """Lists the caches saved on a case's ref while a repeat ran. One that another run of the branch may have saved stays."""
+    """Lists the caches saved on a case's ref while a repeat ran. Another run may have saved one, so deleting is left to the
+    reader."""
     for name, case in load(a.file)["cases"].items():
         windows = [(r["run"]["started"], max((j["completed"] or 0 for j in r["run"]["jobs"]), default=0)) for r in case["repeats"]]
         if not case["ref"] or not windows:
             print(f"{name}: " + ("no reruns" if case["ref"] else "its pull request was not found, so neither are its caches"))
             continue
-
-        def inside(start, end):
-            return any(start <= w[1] and end >= w[0] for w in windows)
-        others = [r["id"] for r in timings.github_listing(forge.api, repo, f"&branch={case['branch']}") if r["id"] != case["run"]
-                  and inside(timings.ts(r.get("run_started_at")), timings.ts(r["updated_at"]))]
-        others += [r["id"] for state in ("queued", "in_progress")
-                   for r in forge.get(f"actions/runs?status={state}&branch={case['branch']}&per_page=100")["workflow_runs"]]
         saved, page = [], 1
         while True:
-            part = forge.get(f"actions/caches?ref={case['ref']}&per_page=100&page={page}")["actions_caches"]
-            saved += [c for c in part if inside(timings.ts(c["created_at"]), timings.ts(c["created_at"]))]
+            part = forge.get(f"actions/caches?ref={quote(case['ref'], safe='')}&per_page=100&page={page}")["actions_caches"]
+            saved += [c for c in part if any(start <= timings.ts(c["created_at"]) <= end for start, end in windows)]
             if len(part) < 100:
                 break
             page += 1
         print(f"{name}: {len(saved)} caches saved on {case['ref']} while its reruns ran, {sum(c['size_in_bytes'] for c in saved) / 1e6:.0f} MB")
         for c in saved:
-            print(f"  {c['id']} {c['key']}")
-        if others and saved:
-            print(f"  left alone: runs {', '.join(map(str, others[:5]))} of {case['branch']} ran at the same time and may have saved them")
-        elif a.delete:
-            for c in saved:
-                forge.text(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{c['id']}"])
-            print(f"  deleted {len(saved)}")
+            print(f"  {c['key']}: gh cache delete {c['id']} --repo {repo}")
+        if saved:
+            print("  a run beside the reruns may have saved one of these: look at the key before you delete it")
     return 0
 
 
@@ -285,6 +291,8 @@ def main(argv=None, api=timings.api_runner, text=timings.text_runner, sleep=time
     r.add_argument("file")
     r.add_argument("runs", nargs="+", type=named_run, metavar="NAME=RUN_ID")
     r.add_argument("--times", type=int, default=3)
+    r.add_argument("--change", required=True, help="the change that FILE measures, in the same words before and after")
+    r.add_argument("--yes", action="store_true", help="start the reruns; without it only their cost is printed")
     r.add_argument("--repo")
     r.add_argument("--release", default="release", help="hold back while a workflow whose file name holds this text is running")
     s = sub.add_parser("show")
@@ -294,7 +302,6 @@ def main(argv=None, api=timings.api_runner, text=timings.text_runner, sleep=time
     c.add_argument("after")
     k = sub.add_parser("caches")
     k.add_argument("file")
-    k.add_argument("--delete", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "show":
         return show(load(a.file))
