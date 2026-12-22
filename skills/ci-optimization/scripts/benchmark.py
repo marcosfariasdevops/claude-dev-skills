@@ -29,6 +29,8 @@ import timings
 
 POLL = 60
 NO_WORK = 0.1
+# why: a flaky test fails now and then; a change that breaks something fails more often than that
+FAILED_SHIFT = 0.1
 SKIPPED_STEPS = 0.5
 STEP_FLOOR = 30
 
@@ -53,8 +55,13 @@ def usable(case):
     return [r["run"] for r in case["repeats"] if not r["why"]]
 
 
+def did_not_pass(case):
+    """The repeats that failed; one that did other work, or was cancelled, says nothing about the change."""
+    return [r["run"] for r in case["repeats"] if r["run"]["conclusion"] in ("failure", "timed_out")]
+
+
 def usable_runs(path, repo, name=None):
-    """(change, name, runs) of one case of a FILE, for the ledger."""
+    """(change, name, runs) of one case of a FILE, for the ledger: the usable repeats, and the failed ones, which are counted."""
     data = load(path)
     if data["repo"] != repo:
         raise SystemExit(f"{path} measures {data['repo']}, not {repo}")
@@ -62,7 +69,7 @@ def usable_runs(path, repo, name=None):
         name = next(iter(data["cases"]))
     if name not in data["cases"]:
         raise SystemExit(f"{path} has the cases {', '.join(data['cases'])}" + (f", not {name}" if name else ": name one with --case"))
-    return data["change"], name, usable(data["cases"][name])
+    return data["change"], name, usable(data["cases"][name]) + did_not_pass(data["cases"][name])
 
 
 def cache_use(run):
@@ -78,33 +85,43 @@ def cache_state(run):
 
 
 def steps_run(job, skipped=False):
-    """The names of the job's steps that ran, or that were skipped, without the versions of actions."""
-    return [re.sub(r"@\S+", "", s["name"]) for s in job["steps"] if (s["conclusion"] == "skipped") == skipped and not s["name"].startswith("Post ")]
+    """The job's steps that ran, or that were skipped, without the versions of actions and numbered, since names can repeat."""
+    names = [re.sub(r"@\S+", "", s["name"]) for s in job["steps"]]
+    return [f"{name} #{names[:i].count(name) + 1}" for i, (name, s) in enumerate(zip(names, job["steps"]))
+            if (s["conclusion"] == "skipped") == skipped and not name.startswith("Post ")]
 
 
 def side(runs):
-    """What tells whether the repeats before and after a change compare: their caches, and what ran and what was skipped, as
-    [job, step], with step None for the job itself."""
+    """What tells whether the repeats before and after a change compare: their caches, and what ran and what was skipped in any
+    of them, as [job, step], with an empty step for the job itself."""
     ran, skipped = set(), set()
     for j in (j for r in runs for j in r["jobs"]):
-        name = timings.family(j["name"])
-        (skipped if j["conclusion"] == "skipped" else ran).add((name, ""))
-        ran |= {(name, s) for s in steps_run(j)}
-        skipped |= {(name, s) for s in steps_run(j, skipped=True)}
-    return {"caches": sorted({cache_state(r) for r in runs}), "ran": sorted(map(list, ran)), "skipped": sorted(map(list, skipped - ran))}
+        (skipped if j["conclusion"] == "skipped" else ran).add((j["name"], ""))
+        ran |= {(j["name"], s) for s in steps_run(j)}
+        skipped |= {(j["name"], s) for s in steps_run(j, skipped=True)}
+    return {"caches": sorted({cache_state(r) for r in runs}), "ran": sorted(map(list, ran)), "skipped": sorted(map(list, skipped))}
+
+
+def fails_more(before, after, job=None):
+    """Why the shares of failed runs give no result, or None."""
+    return f"{job or 'the run'} failed in {before:.0%} of the runs before and {after:.0%} after" if after - before > FAILED_SHIFT else None
 
 
 def not_comparable(before, after, may_skip=None):
     """Why two sides do not show what the change did, or None. may_skip is the job whose work the change is meant to skip."""
     if "unknown" in before["caches"] + after["caches"]:
         return "the logs could not all be read, so the state of the caches is not known"
-    if before["caches"] != after["caches"] or len(before["caches"]) > 1:
-        return f"caches differ: {', '.join(before['caches'])} before, {', '.join(after['caches'])} after; that can weigh more than the change"
+    for when, states in (("before", before["caches"]), ("after", after["caches"])):
+        if len(states) > 1:
+            return f"the repeats {when} found different caches ({', '.join(states)}): start the case again with a new file"
+    if before["caches"] != after["caches"]:
+        return f"caches differ: {before['caches'][0]} before, {after['caches'][0]} after; that can weigh more than the change"
 
     def lost(job, step):
-        # why: a job skipped as a whole lists no steps, and a skipped call of a workflow lists none of its jobs
-        return any(step == s and job == j or not s and (job == j or job.startswith(j + " / ")) for j, s in after["skipped"])
-    jobs = sorted({job for job, step in before["ran"] if lost(job, step)} - {timings.family(may_skip) if may_skip else None})
+        # why: a matrix or a call of a workflow that is skipped as a whole is listed once, without its variants, jobs and steps
+        return [job, step] in after["skipped"] and [job, step] not in before["skipped"] or any(
+            not s and (j in (job, timings.family(job)) or job.startswith(j + " / ")) for j, s in after["skipped"])
+    jobs = sorted({job for job, step in before["ran"] if lost(job, step) and not (may_skip and may_skip in (job, timings.family(job)))})
     return f"work that ran before is skipped after, in {', '.join(jobs)}" if jobs else None
 
 
@@ -267,11 +284,14 @@ def cmd_compare(a):
         return 2
     for name in names:
         x, y = usable(before[name]), usable(after[name])
+        bad = [len(did_not_pass(c[name])) for c in (before, after)]
+        if any(bad):
+            print(f"{name}: failed repeats: {bad[0]} before, {bad[1]} after")
         if len(x) < 2 or len(y) < 2:
             print(f"{name}: no result: {len(x)} usable repeats before and {len(y)} after, need 2 on each side")
             continue
         print(f"{name}: {len(x)} repeats before, {len(y)} after")
-        why = not_comparable(side(x), side(y))
+        why = fails_more(*(n / (n + len(runs)) for n, runs in zip(bad, (x, y)))) or not_comparable(side(x), side(y))
         if why:
             print(f"  no result: {why}")
         for label, of in (("wall", timings.wall), ("runner time", runner_time)):

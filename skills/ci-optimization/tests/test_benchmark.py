@@ -286,6 +286,51 @@ class Ledger(Case):
         self.assertIn("inconclusive: work that ran before is skipped after, in checks",
                       self.skip_fix({"checks": None, "tests": 5}, "--job", "tests", "--metric", "runner"))
 
+    def two_variants(self, before, after, *more):
+        """Repeats of tests (a) and tests (b); each side is (seconds of a, of b, whether b skips its gradle step), 0 to 2 s apart."""
+        for name, (a, b, idle) in (("b.json", before), ("a.json", after)):
+            if os.path.exists(self.path(name)):
+                os.remove(self.path(name))
+            forge = FakeForge([{"tests (a)": (a + i, [("gradle", a)]), "tests (b)": (b + i, [("gradle", None if idle else b)])} for i in (0, 0, 1, 2)])
+            self.rerun(forge, name=name)
+        ledger.save([])
+        self.ledger("record", "--rule", "WF-03", "--workflow", "ci.yml", *more, "--benchmark", self.path("b.json"))
+        return self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1], self.main("compare", self.path("b.json"), self.path("a.json"))[1]
+
+    def test_a_variant_that_skips_its_work_is_seen(self):
+        for out in self.two_variants((300, 900, False), (300, 10, True)):
+            self.assertIn("work that ran before is skipped after, in tests (b)", out)
+            self.assertNotIn("less", out)
+        self.assertIn("confirmed", self.two_variants((300, 900, False), (300, 300, False))[0])
+
+    def test_the_distance_between_variants_is_no_noise(self):
+        self.assertIn("confirmed: job median 10m01s -> 5m01s", self.two_variants((300, 900, False), (150, 450, False), "--job", "tests")[0])
+        self.assertIn("no-effect", self.two_variants((300, 900, False), (299, 899, False), "--job", "tests")[0])
+
+    def test_failed_repeats_count(self):
+        for failures, passes, said in ((1, 3, "25%"), (7, 3, "70%")):
+            for name in ("a.json", "b.json", "ledger.jsonl"):
+                if os.path.exists(self.path(name)):
+                    os.remove(self.path(name))
+            self.rerun(FakeForge([600] * 4), name="b.json")
+            self.rerun(FakeForge([300] * 11, conclusions=[(n, "failure") for n in range(2, 2 + failures)]), "--times", str(failures + passes), name="a.json")
+            self.ledger("record", "--rule", "WF-04", "--workflow", "ci.yml", "--benchmark", self.path("b.json"))
+            self.assertIn(f"inconclusive: the run failed in 0% of the runs before and {said} after", self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1])
+            out = self.main("compare", self.path("b.json"), self.path("a.json"))[1]
+            self.assertIn(f"failed repeats: 0 before, {failures} after", out)
+            self.assertIn("no result: the run failed", out)
+            self.assertNotIn("less", out)
+
+    def test_an_improvement_confirms_when_both_sides_fail_alike(self):
+        for name, took in (("b.json", 600), ("a.json", 300)):
+            self.rerun(FakeForge([took] * 5, conclusions=[(3, "failure")]), "--times", "4", name=name)
+        self.ledger("record", "--rule", "WF-04", "--workflow", "ci.yml", "--benchmark", self.path("b.json"))
+        self.assertIn("confirmed: wall", self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1])
+
+    def test_one_odd_cache_says_to_start_again(self):
+        warm = {"caches": ["warm"], "ran": [], "skipped": []}
+        self.assertIn("start the case again with a new file", benchmark.not_comparable(warm, dict(warm, caches=["cold", "warm"])))
+
     def test_a_split_is_judged_by_the_wall_time(self):
         self.assertIn("confirmed: wall median 10m00s -> 5m00s", self.skip_fix({"checks": 10, "unit": 300, "screens": 300}))
 

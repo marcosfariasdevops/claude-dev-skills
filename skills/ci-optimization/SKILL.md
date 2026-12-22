@@ -16,9 +16,9 @@ Numbers first, then rules, then a check that the change worked. The rules cover 
 - **inconclusive**: the runs prove nothing, or not yet; `verify` says why, and the entry stays pending.
 
 How a verdict is reached:
-- **Time**, by default. Only passed runs that did the same work are compared: the same event started them, the same jobs ran, and so did the same steps of the measured job (of every job for the wall time). The kind of run most common in the baseline is compared with the same kind after the change, and each side needs `--min-runs` of it. A target that fails more often after the change gets no verdict.
+- **Time**, by default. Only passed runs that did the same work are compared: the same event started them, the same jobs ran, and so did the same steps of the measured job (of every job for the wall time). The baseline takes the kind of run on which the target spent the most time, so runs with nothing to do are left out (`record` prints which it took), and `verify` compares it with the same kind after the change; each side needs `--min-runs` of it. The variants of a matrix count as their mean, one duration per run. A target that fails more often after the change gets no verdict.
 - **A change that skips work** is recorded with `--metric runner`. The usual runs cannot prove it, since they do not show whether the change or their own work made them skip, so `verify` prints the runner time per run, with skipped work as zero, and stays inconclusive. A benchmark (step 7) gives the verdict, or a person writes it down with `ledger.py note`.
-- **A change that adds, removes, renames or splits jobs or steps** makes every later run another kind of work. Use a benchmark for it from the start.
+- **A change that adds, removes, renames or splits jobs or steps** makes every later run another kind of work. Use a benchmark for it from the start. A step without a name counts as renamed when its command changes, since it is called after the command.
 
 What a verdict cannot see: a script that finds nothing to do and ends early inside a step looks like the same work done faster. Where a workflow decides that way, use a benchmark.
 
@@ -126,8 +126,9 @@ A ledger kept outside the repository by an older version of this skill moves ove
    - Choose finished, passed runs that stand for the usual work: a small change, a large one, the full gate.
    - A rerun uses the commit and the workflow file of its run. The runs of `after` therefore come from the same code with the change on top: a branch per case, with its own run.
    - Choose runs whose pull request is still open, or that a push started. The diff of a merged pull request against its base is empty, so its rerun can skip every job and still be green. The command compares each rerun with the first attempt, says "not a measurement" when work is missing, and stops repeating that run.
-   - Both sides need the same state of the caches in the table, and readable logs to know it; any difference is no result, since it can weigh more than the change.
+   - Both sides need the same state of the caches in the table, and readable logs to know it; any difference is no result, since it can weigh more than the change. When one repeat found other caches than the rest of its side, start the case again with a new file.
    - A change that adds or repairs a cache therefore gets no verdict from a benchmark: its caches differ by design. Read `timings.py --logs` instead, which sets each job's time with a miss against its time with every cache found, together with the time of the restore and save steps, and write what you find with `ledger.py note`.
+   - Repeats that failed are counted: when they are a larger share after the change, there is no result.
    - Work that ran before and is skipped after is no result either, except for the job of an entry recorded with `--metric runner`. A change that makes several jobs skip gets no verdict.
    - A difference smaller than how far the repeats lie apart is no result.
    - The command holds back while a release workflow is queued or running, and the same command goes on where it stopped.

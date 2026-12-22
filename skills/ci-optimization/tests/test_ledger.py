@@ -277,10 +277,10 @@ class Proof(LedgerCase):
             self.assertNotIn("confirmed", self.judge([full] * 3 + [docs] * 2, [full] * 2 + [docs] * 3, "--metric", "runner", job=job))
 
     def test_jobs_that_skip_their_steps_inside(self):
-        def mix(rid, created, long, short):
+        def mix(rid, created, long, short, tests=600):
             runs = []
             for i in range(long + short):
-                r = plain(rid + i, created + DAY * i, {"compile": 900 if i < long else 10, "tests": 600 if i < long else 10})
+                r = plain(rid + i, created + DAY * i, {"compile": 900 if i < long else 10, "tests": tests if i < long else 10})
                 for j in r["jobs"]:
                     j["steps"] = [{"name": n, "started": j["started"], "completed": j["completed"], "conclusion": c}
                                   for n, c in (("changes", "success"), ("gradle", "success" if i < long else "skipped"))]
@@ -289,6 +289,9 @@ class Proof(LedgerCase):
         self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--job", "tests", "--change", "c", "--pr", "7",
                   "--load", self.runs_file(mix(0, LANDED - 9 * DAY, 3, 2)))
         self.assert_too_few(self.verify(mix(100, LANDED + DAY, 2, 3))[1], 3, 2)
+        self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--job", "tests", "--change", "c", "--pr", "7",
+                  "--load", self.runs_file(mix(0, LANDED - 30 * DAY, 5, 12)))
+        self.assertIn("confirmed: job median 10m00s -> 3m20s", self.verify(mix(100, LANDED + DAY, 5, 12, tests=200))[1])
 
     def test_one_run_in_five_that_skips_is_no_saving(self):
         full = {"tests": 600, "build": 900}
@@ -301,6 +304,52 @@ class Proof(LedgerCase):
     def test_a_job_or_a_variant_only_one_side_has(self):
         self.assert_too_few(self.judge({"tests": 600, "lint": 90}, {"tests": 300}), 5, 0)
         self.assert_too_few(self.judge({"tests (a)": 600, "tests (b)": 900}, {"tests (a)": 600}, job=None), 5, 0)
+
+    def test_runs_that_skip_the_target_do_not_hide_its_failures(self):
+        full, docs, broken = {"checks": 10, "tests": 900}, {"checks": 10, "tests": None}, {"checks": 10, "tests": (300, "failure")}
+        fast = dict(full, tests=300)
+
+        def runs(first, *groups):
+            out = []
+            for spec, n in groups:
+                out += [plain(first + len(out) + i, LANDED + (DAY if first else -40 * DAY), spec, "failure" if spec is broken else "success")
+                        for i in range(n)]
+            return out
+        for failures, skips in ((1, 5), (4, 41)):
+            for job in (["--job", "tests"], []):
+                ledger.save([])
+                self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", *job, "--change", "c",
+                          "--pr", "7", "--load", self.runs_file(runs(0, (full, 5))))
+                self.verify(runs(100, (fast, 5), (broken, failures), (docs, skips)))
+                self.assertEqual(ledger.load()[0]["status"], "inconclusive")
+                self.assertIn("failed in 0% of the runs before", ledger.load()[0]["why"])
+        ledger.save([])
+        self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--job", "tests", "--change", "c",
+                  "--pr", "7", "--load", self.runs_file(runs(0, (full, 5))))
+        self.assertIn("confirmed: job median 15m00s -> 5m00s", self.verify(runs(100, (fast, 12), (broken, 1), (docs, 9)))[1])
+
+    def test_a_target_most_runs_skip_is_measured_where_it_works(self):
+        full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}
+        for job in ("tests", None):
+            self.assertIn("confirmed", self.judge([docs] * 12 + [full] * 10, [docs] * 12 + [dict(full, tests=300)] * 10, job=job))
+        self.judge([docs] * 12 + [full] * 10, [docs] * 5, "--metric", "runner")
+        self.assertEqual(ledger.load()[-1]["before"]["job"]["n"], 10)
+
+    def test_record_says_which_runs_it_measured(self):
+        full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}
+        runs = [plain(i, LANDED - DAY, r) for i, r in enumerate([docs] * 12 + [full] * 10)]
+        out = self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", "--change", "c",
+                        "--load", self.runs_file(runs))[1]
+        self.assertIn("measured on 10 of 22 passed runs", out)
+        self.assertIn("ran in them: lint, tests", out)
+
+    def test_a_faster_variant_does_not_stand_for_the_family(self):
+        before = {"tests (a)": 300, "tests (b)": 900}
+        self.assertIn("regressed", self.judge(before, {"tests (a)": 150, "tests (b)": 1800}))
+        self.assertIn("confirmed: job median 10m00s -> 5m00s", self.judge(before, {"tests (a)": 150, "tests (b)": 450}))
+
+    def test_no_match_after_names_the_likely_cause(self):
+        self.assertIn("called after its command, which changed. Compare the same commits", self.judge({"tests": 600}, {"unit": 600}))
 
     def test_the_same_work_done_faster(self):
         full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}

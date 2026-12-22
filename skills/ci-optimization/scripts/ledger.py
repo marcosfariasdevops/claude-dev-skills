@@ -30,6 +30,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import benchmark
@@ -44,8 +45,6 @@ BENCHMARK_MIN_RUNS = 3
 FETCH_LIMIT = 50
 LEVELS = ("step", "job", "wall")
 FINISHED = ("success", "failure", "timed_out")
-# why: a flaky test fails now and then; a change that breaks the target fails more often than that
-FAILED_SHIFT = 0.1
 
 
 LEDGER = os.path.join(".ci-optimization", "ledger.jsonl")
@@ -80,13 +79,11 @@ def iso(epoch):
     return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def stat(per_run):
-    """Over the durations of each run; n counts runs, so a matrix does not count as many."""
-    values = [v for run in per_run for v in run]
+def stat(values):
+    """Over one duration per run."""
     if not values:
         return None
-    return {"median": timings.pct(values, .5), "p90": timings.pct(values, .9), "n": sum(bool(run) for run in per_run),
-            "spread": max(values) - min(values)}
+    return {"median": timings.pct(values, .5), "p90": timings.pct(values, .9), "n": len(values), "spread": max(values) - min(values)}
 
 
 def targets(run, job, exact):
@@ -99,7 +96,10 @@ def targets(run, job, exact):
 
 
 def seconds(items):
-    return [d for d in (timings.span(x["started"], x["completed"]) for x in items if x["conclusion"] == "success") if d is not None]
+    """The mean duration of what passed, or None. The variants of a matrix count as one duration per run, so that their
+    distance from each other is not taken for noise, nor one of them for all."""
+    took = [d for d in (timings.span(x["started"], x["completed"]) for x in items if x["conclusion"] == "success") if d is not None]
+    return sum(took) / len(took) if took else None
 
 
 def steps_of(jobs, step):
@@ -136,24 +136,42 @@ def work_of(run, job, step):
 
 def measure(runs, workflow, job=None, step=None, work=None, repeats=False):
     """What a baseline or a verdict holds: per level the {median, p90, n} of the passed runs that did one kind of work, or None.
-    That is work, or without it the most common kind; all of them for the repeats of a benchmark. A job name that matches no
-    job exactly matches the jobs of that matrix family. Runs that were run again are left out: a rerun can skip every job or
-    carry jobs over."""
+    That is work, or without it the kind on which the target spent the most time, since the most common one can be the runs
+    with nothing to do; all of them for the repeats of a benchmark. A job name that matches no job exactly matches the jobs
+    of that matrix family. Runs that were run again are left out: a rerun can skip every job or carry jobs over."""
     runs = [r for r in runs if r["workflow"] == workflow and r["conclusion"] in FINISHED and r.get("attempts", 1) == 1]
-    passed = [r for r in runs if r["conclusion"] == "success"]
     exact = any(j["name"] == job for r in runs for j in r["jobs"])
-    failed = [r for r in runs if (any(j["conclusion"] in FINISHED[1:] for j in targets(r, job, exact)) if job else r["conclusion"] != "success")]
-    out = {"runner": runner_time(passed, job, step, exact), "failed": round(len(failed) / len(runs), 3) if runs else 0}
+    failed, passed = [], []
+    for r in runs:
+        if any(j["conclusion"] in FINISHED[1:] for j in targets(r, job, exact)) if job else r["conclusion"] != "success":
+            failed.append(r)
+        elif r["conclusion"] == "success":
+            passed.append(r)
+
+    def took(r, level):
+        if level == "wall":
+            return timings.wall(r)
+        jobs = targets(r, job, exact) if job else []
+        return seconds(steps_of(jobs, step) if level == "step" else jobs)
+    out = {"runner": runner_time(passed, job, step, exact), "passed": len(passed)}
     if repeats:
         out["side"] = benchmark.side(passed)
     else:
-        kinds = [work_of(r, job, step) for r in passed]
-        out["work"] = work or max(kinds, key=kinds.count, default=None)
-        passed = [r for r, kind in zip(passed, kinds) if kind == out["work"]]
-    jobs = [targets(r, job, exact) if job else [] for r in passed]
-    out["wall"] = stat([[w] for w in (timings.wall(r) for r in passed) if w is not None])
-    out["job"] = stat([seconds(js) for js in jobs])
-    out["step"] = stat([seconds(steps_of(js, step)) for js in jobs]) if step else None
+        kinds = defaultdict(list)
+        for r in passed:
+            kinds[work_of(r, job, step)].append(r)
+        target = "step" if step else "job" if job else "wall"
+
+        def time_on(kind):
+            times = [took(r, target) for r in kinds[kind]]
+            return any(t is not None for t in times), sum(t or 0 for t in times)
+        out["work"] = work or max(kinds, key=time_on, default=None)
+        passed = kinds.get(out["work"], [])
+        out["jobs"] = sorted(j["name"] for j in passed[0]["jobs"] if j["conclusion"] != "skipped") if passed else []
+    # why: against all runs, those with nothing to do would hide the failures
+    out["failed"] = round(len(failed) / (len(failed) + len(passed)), 3) if failed else 0
+    for level in LEVELS:
+        out[level] = stat([t for t in (took(r, level) for r in passed) if t is not None])
     return out
 
 
@@ -192,14 +210,17 @@ def judge(entry, after, min_runs):
     levels = [x for x in (("runner",) if by_runner else LEVELS) if before.get(x)]
     level = next((x for x in levels if after.get(x)), levels[0])
     b, a = before[level], after.get(level) or {"n": 0}
-    why = benchmark.not_comparable(before["side"], after["side"], entry["job"] if by_runner else None) if repeats else None
-    if not repeats and after["failed"] - before["failed"] > FAILED_SHIFT:
-        why = f"{entry['job'] or 'the run'} failed in {before['failed']:.0%} of the runs before and {after['failed']:.0%} after"
-    elif not repeats and by_runner:
+    why = benchmark.fails_more(before["failed"], after["failed"], entry["job"])
+    if not why and by_runner and not repeats:
         why = ("the usual runs do not show whether the change or their own work made them skip; compare the same commits with benchmark.py, or "
                "write what you found with ledger.py note" + (f". {change_text(before, after, level)}" if a["n"] else ""))
-    elif not why and min(b["n"], a["n"]) < min_runs:
+    if not why and min(b["n"], a["n"]) < min_runs:
         why = f"too few runs that did the same work: {b['n']} before and {a['n']} after, need {min_runs}"
+        if after["passed"] and not a["n"] and not repeats:
+            why += (f". {after['passed']} passed after and none matches: a step was probably changed, or has no name and is called after its "
+                    "command, which changed. Compare the same commits with benchmark.py")
+    if not why and repeats:
+        why = benchmark.not_comparable(before["side"], after["side"], entry["job"] if by_runner else None)
     if why:
         return "inconclusive", level, None, why
     value = "target" if by_runner else "median"
@@ -226,7 +247,7 @@ def cmd_record(a, api, entries):
     case = None
     if a.benchmark:
         a.change, case, runs = benchmark.usable_runs(a.benchmark, repo, a.case)
-        if not runs:
+        if all(r["conclusion"] != "success" for r in runs):
             print(f"{a.benchmark}: {case} has no repeat that measured something", file=sys.stderr)
             return 2
     else:
@@ -249,6 +270,10 @@ def cmd_record(a, api, entries):
     print(f"#{entry['id']} {a.rule} {a.workflow} / {a.job or '-'} / {a.step or '-'}: baseline {target} median "
           f"{timings.fmt(b['median'])} p90 {timings.fmt(b['p90'])} over {b['n']} runs"
           + (f", {timings.fmt(before['runner']['run'])} of runner time per run" if before["runner"] else ""))
+    if not case:
+        jobs = before["jobs"]
+        print(f"measured on {b['n']} of {before['passed']} passed runs, those with the same work and the most time on the target; the jobs that "
+              f"ran in them: {', '.join(jobs[:8])}{', ...' if len(jobs) > 8 else ''}")
     if b["n"] < entry["min_runs"] and a.metric == "time":
         print(f"a verdict needs {entry['min_runs']} runs that did the same work: record from more runs, or compare the same commits")
     return 0
