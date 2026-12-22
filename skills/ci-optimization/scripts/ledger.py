@@ -134,11 +134,11 @@ def work_of(run, job, step):
     return hashlib.sha256(json.dumps(done).encode()).hexdigest()[:16]
 
 
-def measure(runs, workflow, job=None, step=None, work=None, repeats=False):
+def measure(runs, workflow, job=None, step=None, like=None, repeats=False):
     """What a baseline or a verdict holds: per level the {median, p90, n} of the passed runs that did one kind of work, or None.
-    That is work, or without it the kind on which the target spent the most time, since the most common one can be the runs
-    with nothing to do; all of them for the repeats of a benchmark. A job name that matches no job exactly matches the jobs
-    of that matrix family. Runs that were run again are left out: a rerun can skip every job or carry jobs over."""
+    That is the kind of like, an earlier measure, or without it the kind on which the target spent the most time, since the
+    most common one can be the runs with nothing to do; all of them for the repeats of a benchmark. A job name that matches
+    no job exactly matches the jobs of that matrix family. Runs that were run again are left out: a rerun can skip every job or carry jobs over."""
     runs = [r for r in runs if r["workflow"] == workflow and r["conclusion"] in FINISHED and r.get("attempts", 1) == 1]
     exact = any(j["name"] == job for r in runs for j in r["jobs"])
     failed, passed = [], []
@@ -148,11 +148,12 @@ def measure(runs, workflow, job=None, step=None, work=None, repeats=False):
         elif r["conclusion"] == "success":
             passed.append(r)
 
-    def took(r, level):
-        if level == "wall":
-            return timings.wall(r)
+    def parts(r, level):
         jobs = targets(r, job, exact) if job else []
-        return seconds(steps_of(jobs, step) if level == "step" else jobs)
+        return steps_of(jobs, step) if level == "step" else jobs
+
+    def took(r, level):
+        return timings.wall(r) if level == "wall" else seconds(parts(r, level))
     out = {"runner": runner_time(passed, job, step, exact), "passed": len(passed)}
     if repeats:
         out["side"] = benchmark.side(passed)
@@ -165,11 +166,16 @@ def measure(runs, workflow, job=None, step=None, work=None, repeats=False):
         def time_on(kind):
             times = [took(r, target) for r in kinds[kind]]
             return any(t is not None for t in times), sum(t or 0 for t in times)
-        out["work"] = work or max(kinds, key=time_on, default=None)
+        out["work"] = like["work"] if like else max(kinds, key=time_on, default=None)
         passed = kinds.get(out["work"], [])
+        out["event"] = like["event"] if like else passed[0].get("event") if passed else None
+        # why: a failed run cannot be matched by its steps, but the failures of another event say nothing about this kind
+        failed = [r for r in failed if r.get("event") == out["event"]]
         out["jobs"] = sorted(j["name"] for j in passed[0]["jobs"] if j["conclusion"] != "skipped") if passed else []
     # why: against all runs, those with nothing to do would hide the failures
     out["failed"] = round(len(failed) / (len(failed) + len(passed)), 3) if failed else 0
+    ran = [j for r in passed for j in parts(r, "job") if j["conclusion"] != "skipped"]
+    out["variants"] = {"job": sorted({j["name"] for j in ran}), "step": sorted({j["name"] for j in ran if seconds(steps_of([j], step)) is not None})}
     for level in LEVELS:
         out[level] = stat([t for t in (took(r, level) for r in passed) if t is not None])
     return out
@@ -221,6 +227,9 @@ def judge(entry, after, min_runs):
                     "command, which changed. Compare the same commits with benchmark.py")
     if not why and repeats:
         why = benchmark.not_comparable(before["side"], after["side"], entry["job"] if by_runner else None)
+    if not why and level in ("step", "job") and before["variants"][level] != after["variants"][level]:
+        why = (f"{entry['job']} ran as {', '.join(before['variants'][level])} before and as {', '.join(after['variants'][level])} after, so its times "
+               "do not compare: record the wall time, without --job")
     if why:
         return "inconclusive", level, None, why
     value = "target" if by_runner else "median"
@@ -298,7 +307,7 @@ def cmd_link(a, api, entries):
 
 
 def give_verdict(e, runs, min_runs):
-    after = measure(runs, e["workflow"], e["job"], e["step"], e["before"].get("work"), bool(e.get("benchmark")))
+    after = measure(runs, e["workflow"], e["job"], e["step"], e["before"] if e["before"].get("work") else None, bool(e.get("benchmark")))
     status, level, saved, why = judge(e, after, min_runs or e.get("min_runs") or DEFAULT_MIN_RUNS)
     e.update({"status": status, "level": level, "saved": saved, "why": why, "after": after, "verified": iso(time.time())})
     print(f"#{e['id']} {e['rule']} {e['workflow']} / {e['job'] or '-'} / {e['step'] or '-'}: {status}: "

@@ -328,6 +328,18 @@ class Proof(LedgerCase):
                   "--pr", "7", "--load", self.runs_file(runs(0, (full, 5))))
         self.assertIn("confirmed: job median 15m00s -> 5m00s", self.verify(runs(100, (fast, 12), (broken, 1), (docs, 9)))[1])
 
+    def test_failures_of_another_event_hide_nothing(self):
+        def runs(first, start, took, broken, pushes):
+            spec = [("pull_request", took, True)] * 5 + [("pull_request", took, False)] * broken + [("push", 60, True)] * 4 + [("push", 60, False)] * pushes
+            return [dict(plain(first + i, start, {"tests": s if ok else (s, "failure")}, "success" if ok else "failure"), event=event)
+                    for i, (event, s, ok) in enumerate(spec)]
+        for job in (["--job", "tests"], []):
+            for broken, pushes, said in ((3, 0, "failed in 0% of the runs before and 38% after"), (0, 7, "confirmed")):
+                ledger.save([])
+                self.main("record", "--repo", "o/r", "--forge", "github", "--rule", "WF-03", "--workflow", "ci.yml", *job, "--change", "c",
+                          "--pr", "7", "--load", self.runs_file(runs(0, LANDED - DAY, 900, 0, 3)))
+                self.assertIn(said, self.verify(runs(100, LANDED + DAY, 300, broken, pushes))[1])
+
     def test_a_target_most_runs_skip_is_measured_where_it_works(self):
         full, docs = {"lint": 60, "tests": 900}, {"lint": 10, "tests": None}
         for job in ("tests", None):

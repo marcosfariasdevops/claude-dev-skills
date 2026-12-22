@@ -307,6 +307,32 @@ class Ledger(Case):
         self.assertIn("confirmed: job median 10m01s -> 5m01s", self.two_variants((300, 900, False), (150, 450, False), "--job", "tests")[0])
         self.assertIn("no-effect", self.two_variants((300, 900, False), (299, 899, False), "--job", "tests")[0])
 
+    def family(self, before, after, *more):
+        """Each side is {variant: (seconds of the job, its steps)}."""
+        for name, jobs in (("b.json", before), ("a.json", after)):
+            if os.path.exists(self.path(name)):
+                os.remove(self.path(name))
+            self.rerun(FakeForge([jobs] * 4), name=name)
+        ledger.save([])
+        self.ledger("record", "--rule", "WF-03", "--workflow", "ci.yml", *more, "--benchmark", self.path("b.json"))
+        return self.ledger("verify", "1", "--benchmark", self.path("a.json"))[1]
+
+    def test_other_variants_give_the_family_no_verdict(self):
+        two = {"tests (a)": 600, "tests (b)": 600}
+        three = {"tests (a)": 600, "tests (b1)": 300, "tests (b2)": 300}
+        out = self.family(two, three, "--job", "tests")
+        self.assertIn("inconclusive: tests ran as tests (a), tests (b) before and as tests (a), tests (b1), tests (b2) after", out)
+        self.assertIn("record the wall time, without --job", out)
+        self.assertIn("no-effect: wall", self.family(two, three))
+        self.assertIn("inconclusive", self.family({"tests": 600}, two, "--job", "tests"))
+        self.assertIn("confirmed: job median 10m00s -> 5m00s", self.family(two, {k: 300 for k in two}, "--job", "tests"))
+
+    def test_a_step_that_left_one_variant_gives_no_verdict_on_the_step(self):
+        before = {"tests (a)": (600, [("gradle", 100)]), "tests (b)": (600, [("gradle", 500)])}
+        after = {"tests (a)": (600, [("gradle", 100)]), "tests (b)": (600, [("other", 500)])}
+        self.assertIn("inconclusive", self.family(before, after, "--job", "tests", "--step", "gradle"))
+        self.assertIn("confirmed: step", self.family(before, {k: (300, [("gradle", 50)]) for k in before}, "--job", "tests", "--step", "gradle"))
+
     def test_failed_repeats_count(self):
         for failures, passes, said in ((1, 3, "25%"), (7, 3, "70%")):
             for name in ("a.json", "b.json", "ledger.jsonl"):
