@@ -9,19 +9,28 @@ Numbers first, then rules, then a check that the change worked. The rules cover 
 
 ## The ledger: what the skill learned
 
-`scripts/ledger.py` is the skill's memory of its own fixes. Each proposed fix gets a baseline (the step's, the job's and the wall time's median, p90 and n). Once the fix lands, the runs after it get a verdict:
-- **confirmed**: the median dropped by at least max(10 %, 15 s) over at least `--min-runs` runs;
+`scripts/ledger.py` is the skill's memory of its own fixes. Each proposed fix gets a baseline: the step's, the job's and the wall time's median, p90 and n, and the runner time per run. Once the fix lands, the runs after it get a verdict:
+- **confirmed**: the median dropped by at least max(10 %, 15 s);
 - **no-effect**;
 - **regressed**;
-- **inconclusive**: too few runs yet, or not merged; it stays pending.
+- **inconclusive**: the runs prove nothing, or not yet; `verify` says why, and the entry stays pending.
+
+How a verdict is reached:
+- **Time**, by default. Only passed runs that did the same work are compared: the same event started them, the same jobs ran, and so did the same steps of the measured job (of every job for the wall time). The baseline takes the kind of run on which the target spent the most time, so runs with nothing to do are left out (`record` prints which it took), and `verify` compares it with the same kind after the change; each side needs `--min-runs` of it. The variants of a matrix count as their mean, one duration per run; when a benchmark has other variants before than after, record the wall time instead, without `--job`. A target that fails more often after the change gets no verdict.
+- **A change that skips work** is recorded with `--metric runner`. The usual runs cannot prove it, since they do not show whether the change or their own work made them skip, so `verify` prints the runner time per run, with skipped work as zero, and stays inconclusive. A benchmark (step 7) gives the verdict, or a person writes it down with `ledger.py note`.
+- **A change that adds, removes, renames or splits jobs or steps** makes every later run another kind of work. Use a benchmark for it from the start. A step without a name counts as renamed when its command changes, since it is called after the command.
+
+What a verdict cannot see: a script that finds nothing to do and ends early inside a step looks like the same work done faster. Where a workflow decides that way, use a benchmark.
+
+`ledger.py retract <id> --because "<reason>"` takes back a verdict that turns out wrong, or closes an entry that will get none; `stats` leaves it out. An entry recorded by an older version does not say what work its runs did, so it gets no verdict: record it again or close it.
 
 The ledger lives in the repository it measures, at `.ci-optimization/ledger.jsonl` in the top level of the checkout (`CI_OPT_LEDGER` overrides it). It is committed, so everyone who clones the repository sees which fixes were tried and what they saved:
 - commit `record` and `link` with the change's own pull request;
-- commit what `verify` and `note` write the way the repository takes any other change.
+- commit what `verify`, `note` and `retract` write the way the repository takes any other change.
 
-Never copy its entries into this skill. A lesson that holds beyond one repository reaches `references/` only through a pull request the user reviews, written without repository names (step 7).
+Never copy its entries into this skill. A lesson that holds beyond one repository reaches `references/` only through a pull request the user reviews, written without repository names (step 8).
 
-A ledger kept outside the repository by an older version of this skill (`~/.claude/ci-optimization/ledger.jsonl`) moves over with `python3 scripts/ledger.py import <path>`, run in each repository it names: it copies that repository's entries once.
+A ledger kept outside the repository by an older version of this skill moves over with `python3 scripts/ledger.py import <path>`, run in each repository it names: it copies that repository's entries once.
 
 ## Steps
 
@@ -43,10 +52,23 @@ A ledger kept outside the repository by an older version of this skill (`~/.clau
 
    ```sh
    python3 scripts/timings.py [--limit 30] [--workflow ci.yml] [--branch dev] [--event pull_request] --save <scratchpad>/runs.json
+   python3 scripts/timings.py --since 2026-01-05T08:00:00Z --until 2026-01-05T18:00:00Z [--logs] --save <scratchpad>/day.json   # a whole period
    python3 scripts/timings.py --load <scratchpad>/runs.json --workflow ci.yml   # later looks, no API calls
    ```
 
-   The repository and the forge come from `origin` (`--repo OWNER/NAME --forge github|forgejo` to override). GitHub gives jobs and steps; Forgejo's API gives jobs only. Per workflow it prints: runs by conclusion; wall time median and p90 (cancelled runs left out); the **critical chain** of the median run (inferred from timestamps: the job that ended last, back through the job that ended last before it started); every job's median, p90, max and total; the slowest steps by total time; `outlier` steps (max ≥ 3× median and ≥ 60 s); `matrix skew` (the same step ≥ 3× slower in one matrix variant); `failing` steps. Measure the workflows that gate merges and the release workflow apart: pass `--event pull_request` for the first. Done when you have the output of every workflow that matters.
+   `--save` into a file that is there reads only the new runs. When the API's rate limit is used up, the script keeps what it has read, says when the limit resets and exits with 75: run the same command after that. Everyone who uses the same account shares that limit, so save once and look with `--load`.
+
+   The repository and the forge come from `origin` (`--repo OWNER/NAME --forge github|forgejo` to override). GitHub gives jobs and steps; Forgejo's API gives jobs only. Per workflow it prints: runs by conclusion; wall time median and p90 (cancelled runs left out); the **critical chain** of the median run (inferred from timestamps: the job that ended last, back through the job that ended last before it started); every job's median, p90, max and total; the slowest steps by total time; `outlier` steps (max ≥ 3× median and ≥ 60 s); `matrix skew` (the same step ≥ 3× slower in one matrix variant); `failing` steps. Measure the workflows that gate merges and the release workflow apart: pass `--event pull_request` for the first.
+
+   The `waste` section at the end says where the runner minutes went; measure a whole period for it (a day, a week, a work session). It prints:
+   - the minutes by result (success, failure, cancelled), per workflow and for the branches that lost the most;
+   - the minutes of rerun attempts;
+   - the minutes of jobs that had already passed on the same tree;
+   - the wait for each kind of runner.
+
+   `--logs` adds the cache misses per job, set against its time, and the failures by kind (compile, static analysis, test, machine or network). It costs one API call per job, so give it a short period.
+
+   Done when you have the output of every workflow that matters.
 
 2. **Read what the numbers point at.** The workflows, the CI image's Containerfile, the build tool's settings (`gradle.properties`, `settings.gradle.kts`, `.cargo/config.toml`, `[profile.*]`), the change-detection scripts, and the repo's ADRs and docs on CI (an earlier decision may explain a choice that looks slow). Done when you can say, for each job on the critical chain and each step over a minute, what it does and why.
 
@@ -82,14 +104,38 @@ A ledger kept outside the repository by an older version of this skill (`~/.clau
 6. **Record a baseline for every change that goes ahead**, with the same filters you measured it with:
 
    ```sh
-   python3 scripts/ledger.py record --rule IMG-01 --workflow release.yml --job "flatpak (x86_64, kde, ubuntu-24.04)" --step tools \
-       --change "flatpak tools in the image" --expect 900 --ref <issue> [--pr N] [--event pull_request] [--min-runs 5] [--load runs.json]
+   python3 scripts/ledger.py record --rule CACHE-01 --workflow ci.yml --job "tests (linux)" --step test \
+       --change "only the integration branch saves caches" --expect 120 --ref <issue> [--pr N] [--event pull_request] [--min-runs 5] [--load runs.json]
    python3 scripts/ledger.py link <id> --pr N            # once the pull request exists; verify reads its merge time
    ```
 
-   `--job` without the matrix variant (`flatpak`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. Done when every change has an entry with a baseline.
+   `--job` without the matrix variant (`tests`) covers every variant. Set `--min-runs` to what the workflow can reach in a week or two: 5 for a gate, 1 or 2 for a release. For a change that skips work, add `--metric runner`. For one that adds, removes or splits jobs or steps, record a benchmark (step 7). Done when every change has an entry with a baseline.
 
-7. **Close the loop** on a later use (step 0), or when the user asks whether a change helped.
+7. **Compare on the same commits** when the usual runs differ too much to judge a change, or when a verdict must not wait for them. It costs runner minutes: without `--yes` the command only says how many, so agree on that with the user first.
+
+   ```sh
+   python3 scripts/benchmark.py run <scratchpad>/before.json small=<run id> large=<run id> full=<run id> --change "<change>"   # the cost; add --yes for 3 reruns each and the table
+   python3 scripts/ledger.py record --rule WF-06 --workflow ci.yml --job tests --benchmark <scratchpad>/before.json --case full
+   python3 scripts/benchmark.py run <scratchpad>/after.json small=<run id> large=<run id> full=<run id> --change "<change>" --yes
+   python3 scripts/benchmark.py compare <scratchpad>/before.json <scratchpad>/after.json
+   python3 scripts/ledger.py verify <id> --benchmark <scratchpad>/after.json
+   python3 scripts/benchmark.py caches <scratchpad>/before.json   # the caches saved meanwhile, with the command to delete each
+   ```
+
+   - Give both files the same `--change` text. A file judges only the entry of its change and its repository.
+   - Choose finished, passed runs that stand for the usual work: a small change, a large one, the full gate.
+   - A rerun uses the commit and the workflow file of its run. The runs of `after` therefore come from the same code with the change on top: a branch per case, with its own run.
+   - Choose runs whose pull request is still open, or that a push started. The diff of a merged pull request against its base is empty, so its rerun can skip every job and still be green. The command compares each rerun with the first attempt, says "not a measurement" when work is missing, and stops repeating that run.
+   - Both sides need the same state of the caches in the table, and readable logs to know it; any difference is no result, since it can weigh more than the change. When one repeat found other caches than the rest of its side, start the case again with a new file.
+   - A change that adds or repairs a cache therefore gets no verdict from a benchmark: its caches differ by design. Read `timings.py --logs` instead, which sets each job's time with a miss against its time with every cache found, together with the time of the restore and save steps, and write what you find with `ledger.py note`.
+   - Repeats that failed are counted: when they are a larger share after the change, there is no result.
+   - Work that ran before and is skipped after is no result either, except for the job of an entry recorded with `--metric runner`. A change that makes several jobs skip gets no verdict.
+   - A difference smaller than how far the repeats lie apart is no result.
+   - The command holds back while a release workflow is queued or running, and the same command goes on where it stopped.
+
+   Done when `compare` gives a result or says there is none.
+
+8. **Close the loop** on a later use (step 0), or when the user asks whether a change helped.
    - A confirmed saving goes into the report with its before and after medians.
    - A no-effect or regressed verdict gets its cause found and noted.
    - When the same lesson shows up in two repositories, or one lesson contradicts a rule, propose a pull request to this skill's `references/`: a pitfall line, a changed level, or a dropped rule.
